@@ -48,6 +48,18 @@ fn tiling_window_manager() -> bool {
         .any(|name| desktop.contains(name))
 }
 
+/// Corner radius of a window we round ourselves.
+pub const CORNER: f32 = 12.0;
+
+/// GNOME's Mutter gives an undecorated window square corners and offers no server-side
+/// decorations, so there we draw our own rounded ones on a transparent window. Every other
+/// desktop and OS frames the window itself (macOS: rounded by the system, which Matt dislikes
+/// doubled; Windows 11: `corner_preference`; tiling window managers: square on purpose).
+pub fn rounded() -> bool {
+    let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+    cfg!(target_os = "linux") && desktop.to_lowercase().contains("gnome")
+}
+
 /// How far from the window's right edge the resize strip reaches, so the editor's scroll bar can
 /// stay clear of it: nothing on macOS, or where the controls and resize edges are left out.
 pub fn resize_edge(setting: WindowControls) -> f32 {

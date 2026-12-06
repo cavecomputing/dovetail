@@ -346,7 +346,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
 
 /// One row of the bar, its parts spaced and centred.
 fn bar_row<'a>(parts: Row<'a, Message>) -> Element<'a, Message> {
-    status_bar::bar(parts.spacing(10).align_y(iced::Center).into())
+    status_bar::bar(0.0, parts.spacing(10).align_y(iced::Center).into())
 }
 
 /// The close glyph at the bar's end.

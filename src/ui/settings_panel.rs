@@ -445,7 +445,10 @@ pub fn status(app: &App) -> Element<'_, Message> {
     let left = row![glyph_button(GLYPH_MENU, None), dot(dot_color), file]
         .spacing(16)
         .align_y(iced::Center);
-    bar(container(left).width(Fill).clip(true).into())
+    bar(
+        app.corner() - 1.0,
+        container(left).width(Fill).clip(true).into(),
+    )
 }
 
 /// The text size and line height Settings is set in: the editor's, at its default size, so the

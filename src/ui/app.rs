@@ -7,7 +7,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use iced::widget::{column, container, responsive, row, space, stack};
 use iced::window::{self, Direction};
-use iced::{Element, Fill, Size, Subscription, Task, Theme, event, keyboard};
+use iced::{Border, Element, Fill, Size, Subscription, Task, Theme, event, keyboard};
 
 use crate::core::config::yaml_indent;
 use crate::core::counts::Counts;
@@ -50,6 +50,9 @@ pub struct App {
     settings_modified: Option<SystemTime>,
     pub last_comfort_chars: u16,
     system_is_dark: bool,
+    /// Whether the window is maximized or fullscreen: no rounded corners then (see
+    /// `window_controls::rounded`).
+    fills_screen: bool,
     pub theme: Theme,
 
     main_window: window::Id,
@@ -241,6 +244,9 @@ pub enum Message {
     Resize(Direction),
     Minimize,
     ToggleMaximize,
+    /// The window changed size: on GNOME, ask whether it fills the screen now (square corners then).
+    WindowResized,
+    FillsScreen(bool),
 
     ToggleMenu,
     CloseMenu,
@@ -317,6 +323,7 @@ pub fn run(doc: Doc, folder: Option<PathBuf>) -> iced::Result {
     iced::daemon(new, App::update, App::view)
         .title(App::title)
         .theme(App::theme)
+        .style(App::style)
         .subscription(App::subscription)
         .font(theme::FONT_REGULAR)
         .font(theme::FONT_BOLD)
@@ -336,6 +343,8 @@ fn window_settings() -> window::Settings {
         // strip, and it resizes the window itself (see `window_controls`).
         decorations: cfg!(target_os = "macos"),
         exit_on_close_request: false,
+        // GNOME: the corners are ours to round, so what's outside them must show through.
+        transparent: window_controls::rounded(),
         // X11 and Windows show this on the taskbar (Windows also in Alt+Tab, scaled up from its
         // small icon). Wayland finds the icon through the .desktop file, and macOS, which has no
         // window icons, through the app bundle.
@@ -415,6 +424,7 @@ impl App {
             autosaver: Autosaver::new(Duration::from_millis(settings.autosave_delay_ms)),
             theme: theme::gruvbox(settings.theme != ThemeSetting::Light),
             system_is_dark: true,
+            fills_screen: false,
             paths,
             settings,
             settings_error,
@@ -523,6 +533,23 @@ impl App {
 
     fn theme(&self, _window: window::Id) -> Theme {
         self.theme.clone()
+    }
+
+    /// The default style, except the window behind the page is see-through where we round it.
+    fn style(&self, theme: &Theme) -> iced::theme::Style {
+        let mut style = iced::theme::Base::base(theme);
+        if window_controls::rounded() {
+            style.background_color = iced::Color::TRANSPARENT;
+        }
+        style
+    }
+
+    /// The window's corner radius: ours on GNOME, none anywhere else or while maximized.
+    pub fn corner(&self) -> f32 {
+        match window_controls::rounded() && !self.fills_screen {
+            true => window_controls::CORNER,
+            false => 0.0,
+        }
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
@@ -846,6 +873,16 @@ impl App {
             Message::Resize(direction) => return window::drag_resize(self.main_window, direction),
             Message::Minimize => return window::minimize(self.main_window, true),
             Message::ToggleMaximize => return window::toggle_maximize(self.main_window),
+            Message::WindowResized => {
+                let id = self.main_window;
+                return window::is_maximized(id)
+                    .then(move |maximized| {
+                        window::mode(id)
+                            .map(move |mode| maximized || mode == window::Mode::Fullscreen)
+                    })
+                    .map(Message::FillsScreen);
+            }
+            Message::FillsScreen(fills_screen) => self.fills_screen = fills_screen,
 
             Message::ToggleMenu => {
                 let open = !self.menu_open;
@@ -1362,6 +1399,9 @@ impl App {
             iced::time::every(Duration::from_secs(1)).map(|_| Message::PollSettings),
             iced::system::theme_changes().map(Message::SystemTheme),
         ];
+        if window_controls::rounded() {
+            subscriptions.push(window::resize_events().map(|_| Message::WindowResized));
+        }
         // While anything is waiting to be saved or counted: check the autosave delay and the
         // counts' pause, and animate the dot.
         if self.autosaver.state() != SaveState::Saved || self.uncounted_edit.is_some() {
@@ -1407,7 +1447,19 @@ impl App {
             (self.palette.as_ref()).map(|open| palette::view(open, self.syntax())),
         ];
         let page = stack![page].extend(layers.map(|layer| layer.unwrap_or_else(|| space().into())));
-        let page = container(page).style(|theme: &Theme| theme::fill(Roles::of(theme).bg_surface));
+        let corner = self.corner();
+        // Padded by the edge's width, so the page's own backgrounds stay inside it.
+        let page = container(page)
+            .padding(corner.min(1.0))
+            .style(move |theme: &Theme| {
+                let roles = Roles::of(theme);
+                // The rounded window gets a hairline edge, or its corners float free of the desktop.
+                let edge = Border::default().rounded(corner).color(roles.border);
+                container::Style {
+                    border: edge.width(if corner > 0.0 { 1 } else { 0 }),
+                    ..theme::fill(roles.bg_surface)
+                }
+            });
         let page = key_guard::guard(page);
         window_controls::with_resize_edges(page.into(), show_controls)
     }

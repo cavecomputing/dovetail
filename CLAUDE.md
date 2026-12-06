@@ -384,7 +384,9 @@ files (`pub mod save;`); keep that list current. Tests sit at the bottom of the 
 - **Each OS frames the window its own way** (spec §2). Linux and Windows get an undecorated window
   with our glyph controls in the top strip and our resize edges, both left out under a tiling WM.
   macOS keeps its see-through title bar, with the traffic lights in our strip, and resizes the
-  window itself.
+  window itself. On GNOME only (`window_controls::rounded`), the Linux window is also transparent
+  and draws its own rounded corners, since Mutter rounds nothing; the status bar's bottom
+  corners follow (`App::corner`).
 - **Colours come from roles, not hex.** `ui/theme.rs` maps the cavecomputing Gruvbox tokens
   ([docs/design-tokens.json](docs/design-tokens.json)) to roles: `bg-surface` window, `bg-page`
   status bar, `bg-raised` cards and chips, `fg`/`fg-muted` text, `accent-text` (yellow) for focus

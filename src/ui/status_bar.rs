@@ -24,7 +24,8 @@ pub const HEIGHT: f32 = 29.0 + HIDDEN_BELOW;
 const TEXT_SIZE: f32 = 11.0;
 /// Room at the bar's left and right ends. macOS rounds the window's corners by far more than the
 /// other OSes, and 4px let the curve cut into the corner buttons. On Windows the window's own
-/// border covers 1px of each side, so it gets 1px more; Linux has square, borderless corners.
+/// border covers 1px of each side, so it gets 1px more; Linux has square, borderless corners (GNOME: our own
+/// rounded ones).
 const SIDE_PADDING: f32 = if cfg!(target_os = "macos") {
     12.0
 } else if cfg!(windows) {
@@ -150,12 +151,16 @@ pub fn view(app: &App, width: f32) -> Element<'_, Message> {
 
     // The left end takes what room is left and is cut off, so the right end always fits.
     let left = container(left).width(Fill).clip(true);
-    bar(row![left, right].spacing(16).align_y(iced::Center).into())
+    bar(
+        app.corner() - 1.0,
+        row![left, right].spacing(16).align_y(iced::Center).into(),
+    )
 }
 
 /// The status bar's frame: a 1px top border, then the bar on `bg-page` in small mono text.
-/// The 20px button chips sit 4px from the window edge, more at the ends on macOS.
-pub fn bar(content: Element<'_, Message>) -> Element<'_, Message> {
+/// `corner` rounds its bottom corners, as the window's (less its 1px edge). The 20px button
+/// chips sit 4px from the window edge, more at the ends on macOS.
+pub fn bar(corner: f32, content: Element<'_, Message>) -> Element<'_, Message> {
     column![
         container(space().width(Fill).height(1))
             .style(|theme: &Theme| theme::fill(Roles::of(theme).border)),
@@ -169,8 +174,10 @@ pub fn bar(content: Element<'_, Message>) -> Element<'_, Message> {
                 bottom: HIDDEN_BELOW,
                 left: SIDE_PADDING,
             })
-            .style(|theme: &Theme| container::Style {
+            .style(move |theme: &Theme| container::Style {
                 text_color: Some(Roles::of(theme).fg_muted),
+                // Follows the window's rounded bottom corners (inside its 1px edge).
+                border: Border::default().rounded(iced::border::bottom(corner.max(0.0))),
                 ..theme::fill(Roles::of(theme).bg_page)
             }),
     ]
