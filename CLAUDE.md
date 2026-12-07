@@ -292,6 +292,9 @@ src/
     recent.rs            the recently opened files and where each was left (data folder), fuzzy
                          matching
     text_model.rs        a pane's text and its undo/redo history, in byte offsets
+    update.rs            `--update`: the latest GitHub release's build for this system, unpacked
+                         beside the running app, checked with `--version`, and renamed over it
+                         (the whole `.app` bundle on macOS)
     uri_list.rs          the files in a `text/uri-list`, the form Wayland hands dropped files over in
     typing.rs            typing in shell scripts, JSON and YAML: pairs that close themselves, and
                          Enter that indents a block and lines up the line that ends one

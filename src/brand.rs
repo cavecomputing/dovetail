@@ -14,3 +14,6 @@ pub const APP_ID: &str = "io.cavecomputing.Dovetail";
 
 /// Folder name for settings and scratch inside each OS's own folders (see `core::paths`).
 pub const CONFIG_DIR_NAME: &str = "dovetail";
+
+/// The GitHub repository `--update` takes releases from (owner/name).
+pub const REPO: &str = "cavecomputing/dovetail";

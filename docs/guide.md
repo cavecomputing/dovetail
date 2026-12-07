@@ -112,8 +112,17 @@ dovetail notes.txt    # opens that file; a name with no file yet opens empty, an
 dovetail ~/notes      # a folder: opens scratch with Ctrl+O's list of that folder, to pick a file
 dovetail web1:/etc/hosts   # opens a file on an SSH host (see Files over SSH)
 dovetail web1:notes/todo.md   # the same, from your home folder there
+dovetail --update     # replaces this app with the latest release, if there is a newer one
 dovetail --help       # prints these, and --version the version
 ```
+
+`--update` downloads the latest [release](https://github.com/cavecomputing/dovetail/releases)'s
+build for your system (Linux and Windows on x86_64, and macOS) and puts it where the running app is,
+so it needs a folder you can write to: where only an administrator can write, such as `/usr/bin`, run it with `sudo`. A package
+manager's install (the Arch package) should be updated by the package manager instead. It runs the
+new app with `--version` first, so a download that can't start here is not installed. On Windows
+the old `dovetail.exe` is renamed `dovetail.exe.old` (a running program can't be deleted) and
+cleared by the next update, and the result shows in a message box, since the app has no console.
 
 **Scratch** is one continuous notepad that comes back exactly as you left it: text, cursor and
 scroll position. It is a plain `scratch.txt` in the data folder (on Linux,

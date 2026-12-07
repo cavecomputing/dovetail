@@ -5,6 +5,7 @@
 //! - a folder: the scratch space, with the Ctrl+O picker open on that folder
 //! - `--print-brand`: prints the names from `brand.rs`, and the version, for the install scripts,
 //!   then exits
+//! - `--update`: replaces this app with the latest GitHub release, then exits
 //! - `--version`: prints the name and version, then exits
 //! - `--help` or `-h`: prints what the command line takes, then exits
 
@@ -38,6 +39,10 @@ fn main() -> iced::Result {
             println!("{} {}", brand::BIN_NAME, env!("CARGO_PKG_VERSION"));
             return Ok(());
         }
+        Some(flag) if flag == Path::new("--update") => {
+            update_in_place();
+            return Ok(());
+        }
         // Before, these opened a new file named `--help`.
         Some(flag) if flag == Path::new("--help") || flag == Path::new("-h") => {
             let bin = brand::BIN_NAME;
@@ -47,6 +52,7 @@ fn main() -> iced::Result {
             println!("  {bin} FILE         open a text file (a new name is a new file)");
             println!("  {bin} FOLDER       choose a file in that folder");
             println!("  {bin} HOST:PATH    open a file on an SSH host, named as in the SSH config");
+            println!("  {bin} --update     replace this app with the latest release");
             println!("  {bin} --version    print the version");
             println!("  {bin} --help       print this");
             return Ok(());
@@ -77,6 +83,30 @@ fn main() -> iced::Result {
     // The window can end without closing, as when the display server goes away under it.
     core::shutdown::write_unsaved();
     ran
+}
+
+/// `--update`: says what happened, and exits with 1 if the update failed. A release build on
+/// Windows has no console to print to, so there the result also goes in a message box.
+fn update_in_place() {
+    let result = core::update::run();
+    let (line, level) = match &result {
+        Ok(line) => (line.as_str(), rfd::MessageLevel::Info),
+        Err(error) => (error.as_str(), rfd::MessageLevel::Error),
+    };
+    match &result {
+        Ok(_) => println!("{line}"),
+        Err(_) => eprintln!("{line}"),
+    }
+    if cfg!(windows) {
+        rfd::MessageDialog::new()
+            .set_title(brand::APP_NAME)
+            .set_description(line)
+            .set_level(level)
+            .show();
+    }
+    if result.is_err() {
+        std::process::exit(1);
+    }
 }
 
 /// Shell variable lines, e.g. `APP_NAME='...'`, for the install scripts: the bash ones `eval`
