@@ -10,7 +10,7 @@ use crate::core::paths::Paths;
 use crate::core::recent::{remember, same_file, saved_view};
 use crate::core::remote::Remote;
 use crate::core::remote_file::{self, Fetched};
-use crate::core::save::{atomic_write, check_writable, failure_reason};
+use crate::core::save::{check_writable, failure_reason};
 use crate::core::scratch::{
     ScratchState, ScratchView, claim_scratch, load_history, save_history, scratch_lock_path,
     scratch_open_elsewhere, scratch_text_path,
@@ -312,22 +312,6 @@ pub fn save_as(
     Ok((lock, stamp))
 }
 
-/// Empties `path` for Ctrl+N in the window showing `own`, when the save dialog has agreed to
-/// replace a file there, unless that window or another one has it open, or the user can't write
-/// it.
-pub fn empty_file(data_dir: &Path, own: &Doc, path: &Path) -> Result<(), String> {
-    if is_own_file(data_dir, own, path) {
-        return Err(OPEN_HERE.to_string());
-    }
-    match claim_lock(&lock_for(data_dir, path)) {
-        Err(TryLockError::WouldBlock) => Err(OPEN_ELSEWHERE.to_string()),
-        // The rename would replace a file the user can't write, so ask about it first.
-        _ => check_writable(path)
-            .and_then(|()| atomic_write(path, b""))
-            .map_err(|error| failure_reason(&error)),
-    }
-}
-
 /// What the status bar says as a window opens on a name no file has yet.
 pub const NEW_FILE: &str = "New file: it is created once you type";
 pub const OPEN_ELSEWHERE: &str = "That file is open in another window";
@@ -463,10 +447,6 @@ mod tests {
             false,
         );
         assert_eq!(refused.unwrap_err(), OPEN_ELSEWHERE);
-        assert_eq!(
-            empty_file(&paths.data_dir, &txt_window, &path).unwrap_err(),
-            OPEN_ELSEWHERE
-        );
         let other = open_doc(file_doc(&path), &paths);
         assert_eq!(
             other.read_only_reason.as_deref(),
@@ -480,9 +460,7 @@ mod tests {
         let paths = Paths::under(dir.path());
         let path = dir.path().join("notes.txt");
         fs::write(&path, "mine").unwrap();
-        let window = open_doc(file_doc(&path), &paths);
-        let refused = empty_file(&paths.data_dir, &window.doc, &path);
-        assert_eq!(refused.unwrap_err(), OPEN_HERE);
+        let _window = open_doc(file_doc(&path), &paths);
         let scratch = open_doc(Doc::Scratch, &paths);
         let scratch_file = scratch_text_path(&paths.data_dir);
         let refused = save_as(
@@ -494,26 +472,13 @@ mod tests {
             false,
         );
         assert_eq!(refused.unwrap_err(), OPEN_HERE);
-        // From the scratch window, the file is open in another window.
-        let refused = empty_file(&paths.data_dir, &scratch.doc, &path);
-        assert_eq!(refused.unwrap_err(), OPEN_ELSEWHERE);
         assert_eq!(fs::read_to_string(&path).unwrap(), "mine");
-    }
-
-    #[test]
-    fn empty_file_empties_a_file_no_window_has_open() {
-        let dir = tempfile::tempdir().unwrap();
-        let paths = Paths::under(dir.path());
-        let path = dir.path().join("old.txt");
-        fs::write(&path, "old text").unwrap();
-        empty_file(&paths.data_dir, &Doc::Scratch, &path).unwrap();
-        assert_eq!(fs::read_to_string(&path).unwrap(), "");
     }
 
     /// Windows refuses the rename over a read-only file itself (see `save.rs`).
     #[cfg(unix)]
     #[test]
-    fn new_file_and_save_as_leave_a_file_the_user_cant_write_alone() {
+    fn save_as_leaves_a_file_the_user_cant_write_alone() {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let paths = Paths::under(dir.path());
@@ -522,8 +487,6 @@ mod tests {
         fs::set_permissions(&path, fs::Permissions::from_mode(0o444)).unwrap();
         // Root ignores permissions, so only check when they apply.
         if fs::OpenOptions::new().append(true).open(&path).is_err() {
-            let refused = empty_file(&paths.data_dir, &Doc::Scratch, &path);
-            assert_eq!(refused.unwrap_err(), "Save failed: no permission");
             let refused = save_as(
                 &paths.data_dir,
                 &Doc::Scratch,

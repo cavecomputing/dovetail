@@ -123,7 +123,11 @@ pub fn view(app: &App, width: f32) -> Element<'_, Message> {
     // The path comes last. A long one loses the front of its folders, never the file's name; the
     // clip below is only the fallback for what the guess above gets wrong.
     let room = ((width - used) / letter).max(10.0) as usize;
-    left = left.push(small(shorten_path(&doc_label(&app.doc), room)));
+    let label = match app.untitled_number() {
+        Some(number) => format!("Untitled {number}"),
+        None => doc_label(&app.doc),
+    };
+    left = left.push(small(shorten_path(&label, room)));
     let mut right = row![
         small(words),
         hint(small(tokens), "about 4 bytes a token · UTF-8"),
@@ -399,7 +403,7 @@ pub fn keys(shortcut: &str) -> String {
 /// The menu panel, raised above the status bar's left end. Clicking anywhere else closes it.
 pub fn menu(app: &App) -> Element<'_, Message> {
     let mut items = column![
-        menu_item("new file", "Ctrl+N", Message::NewFile),
+        menu_item("new window", "Ctrl+N", Message::NewFile),
         menu_item("open", "Ctrl+O", Message::OpenDialog),
         menu_item("open recent", "Ctrl+P", Message::OpenSwitcher),
     ];

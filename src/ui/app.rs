@@ -29,6 +29,7 @@ use crate::core::syntax::Syntax;
 use crate::core::text_file::{DiskStamp, changed_on_disk, read_text};
 use crate::core::text_model::{Change, TextModel};
 use crate::core::typing::is_code;
+use crate::core::untitled;
 use crate::ui::assistant_actions::{Assistant, AssistantAction, CardState};
 use crate::ui::editor::{Decision, EDITOR_ID, ORIGINAL_ID, Pane};
 use crate::ui::find_bar::{self, Find, FindAction};
@@ -255,8 +256,6 @@ pub enum Message {
         shift: bool,
     },
     NewFile,
-    /// The New file dialog's answer, for the document with this number (`App::document`).
-    NewFilePicked(u64, PathBuf),
     OpenDialog,
     Save,
     SaveAs,
@@ -528,7 +527,15 @@ impl App {
     }
 
     fn title(&self, _window: window::Id) -> String {
-        status_bar::title(&self.doc)
+        match self.untitled_number() {
+            Some(number) => format!("Untitled {number}"),
+            None => status_bar::title(&self.doc),
+        }
+    }
+
+    /// The N of "Untitled N" when this window is one opened with Ctrl+N (`core/untitled.rs`).
+    pub fn untitled_number(&self) -> Option<u32> {
+        untitled::number(&self.paths.data_dir, self.doc.path()?)
     }
 
     fn theme(&self, _window: window::Id) -> Theme {
@@ -868,7 +875,16 @@ impl App {
                 self.remember_place();
                 return self.continue_closing();
             }
-            Message::WindowClosed => return iced::exit(),
+            Message::WindowClosed => {
+                // An untitled window nobody typed in leaves nothing behind.
+                if self.untitled_number().is_some()
+                    && self.pane.model.text().is_empty()
+                    && let Some(draft) = self.doc.path()
+                {
+                    untitled::remove_if_empty(draft);
+                }
+                return iced::exit();
+            }
             Message::Drag => return window::drag(self.main_window),
             Message::Resize(direction) => return window::drag_resize(self.main_window, direction),
             Message::Minimize => return window::minimize(self.main_window, true),
@@ -924,17 +940,14 @@ impl App {
                     return self.update_find(FindAction::Step(step));
                 }
             }
-            Message::NewFile => return self.new_file(),
+            Message::NewFile => return self.new_window(),
             // A dialog answered after the window moved on would act on the wrong document.
-            Message::NewFilePicked(document, _)
-            | Message::SaveAsPicked(document, _)
-            | Message::SelectionPicked(document, ..)
+            Message::SaveAsPicked(document, _) | Message::SelectionPicked(document, ..)
                 if document != self.document =>
             {
                 let words = "That dialog was for the document this window showed before";
                 self.set_notice(Some(words.to_string()));
             }
-            Message::NewFilePicked(_, path) => return self.start_new_file(path),
             Message::Save => return self.save_now(),
             // Scratch has no file to move, so there Ctrl+Shift+S saves the selected text alone.
             Message::SaveAs => {
@@ -1995,6 +2008,44 @@ mod tests {
         assert_eq!(pane.model.text(), "typed");
     }
 
+    /// A window on a fresh untitled file, as Ctrl+N's new window opens.
+    fn untitled_window() -> (tempfile::TempDir, Paths, App, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::under(dir.path());
+        let draft = untitled::start(&paths.data_dir).unwrap();
+        let (app, _) = App::with_paths(file_doc(&draft), paths.clone());
+        (dir, paths, app, draft)
+    }
+
+    #[test]
+    fn an_untitled_window_is_called_untitled_and_save_as_replaces_its_file() {
+        let (dir, _paths, mut app, draft) = untitled_window();
+        assert_eq!(app.untitled_number(), Some(1));
+        assert_eq!(app.title(window::Id::unique()), "Untitled 1");
+        let _ = app.update(Message::Edit(Action::Edit(Edit::Insert('a'))));
+        let saved = dir.path().join("saved.txt");
+        let _ = app.update(Message::SaveAsPicked(app.document, saved.clone()));
+        assert_eq!(std::fs::read_to_string(&saved).unwrap(), "a");
+        assert!(!draft.exists(), "the text lives in the saved file now");
+        assert_eq!(app.untitled_number(), None);
+        assert!(matches!(&app.doc, Doc::File { path, .. } if *path == saved));
+    }
+
+    #[test]
+    fn closing_an_untitled_window_keeps_typed_text_and_drops_an_empty_file() {
+        let (_dir, _paths, mut empty, draft) = untitled_window();
+        let _ = empty.update(Message::CloseRequested);
+        let _ = empty.update(Message::WindowClosed);
+        assert!(!draft.exists());
+        let (_dir, _paths, mut typed, draft) = untitled_window();
+        let _ = typed.update(Message::Edit(Action::Edit(Edit::Insert('a'))));
+        // The save a close waits for, which tests run by hand.
+        assert!(typed.save_before_leaving());
+        let _ = typed.update(Message::CloseRequested);
+        let _ = typed.update(Message::WindowClosed);
+        assert_eq!(std::fs::read_to_string(&draft).unwrap(), "a");
+    }
+
     #[test]
     fn saving_scratch_to_a_file_leaves_scratch_empty_with_its_text_one_undo_away() {
         let (dir, paths, mut app, _notes) = scratch_window("typed");
@@ -2115,12 +2166,6 @@ mod tests {
         assert_eq!(app.pane.model.text(), "!# notes\n");
         assert_eq!(std::fs::read_to_string(&notes).unwrap(), "theirs");
         assert!(app.notice.is_some());
-        // Nor does a new file empty the one picked for it while the window can't leave.
-        let picked = dir.path().join("picked.txt");
-        std::fs::write(&picked, "kept").unwrap();
-        let _ = app.update(Message::NewFilePicked(app.document, picked.clone()));
-        assert_eq!(std::fs::read_to_string(&picked).unwrap(), "kept");
-        assert!(matches!(&app.doc, Doc::File { path, .. } if *path == notes));
     }
 
     #[test]
@@ -2206,7 +2251,6 @@ mod tests {
         let asked = app.document;
         let _ = app.update(Message::OpenScratch);
         let _ = app.update(Message::SaveAsPicked(asked, picked.clone()));
-        let _ = app.update(Message::NewFilePicked(asked, picked.clone()));
         assert!(!picked.exists());
         assert!(matches!(app.doc, Doc::Scratch));
         assert_eq!(app.pane.model.text(), "from scratch");

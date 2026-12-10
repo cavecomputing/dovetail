@@ -267,7 +267,7 @@ const SHORTCUTS: [(&str, &[Shortcut]); 5] = [
     (
         "files",
         &[
-            ("Ctrl+N", "", "new file"),
+            ("Ctrl+N", "", "new window"),
             ("Ctrl+O", "", "open a file"),
             ("→ / ←", "", "into a folder or up one, in Ctrl+O"),
             ("Ctrl+P", "", "scratch and the recent files"),

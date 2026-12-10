@@ -168,6 +168,10 @@ impl App {
             return focus(editor::EDITOR_ID);
         }
         let start = match &self.doc {
+            // An untitled window's file is in the data folder, which nobody wants to look at.
+            Doc::File { .. } if self.untitled_number().is_some() => {
+                Some(display_path(&self.paths.documents_dir))
+            }
             Doc::File { path, .. } => path.parent().map(display_path),
             Doc::Remote { remote, .. } => Some(remote.typed_folder()),
             Doc::Scratch => (self.recent.iter().find(|path| path.is_file()))

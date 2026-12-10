@@ -1,5 +1,5 @@
 //! App's handlers for the file shortcuts: opening a document in this window (Ctrl+O, Ctrl+P,
-//! Recent and Ctrl+0), New file (Ctrl+N), Save (Ctrl+S), Save as (Ctrl+Shift+S) and, in scratch,
+//! Recent and Ctrl+0), New window (Ctrl+N), Save (Ctrl+S), Save as (Ctrl+Shift+S) and, in scratch,
 //! Save selection (Ctrl+Shift+S there).
 
 use std::path::PathBuf;
@@ -8,7 +8,7 @@ use std::time::Instant;
 use iced::Task;
 use iced::widget::operation::focus;
 
-use crate::core::opened::{Doc, empty_file, open_in_place, opened_remote, save_as};
+use crate::core::opened::{Doc, open_in_place, opened_remote, save_as};
 use crate::core::recent::same_file;
 use crate::core::remote_file;
 use crate::core::rewrite::remove_draft;
@@ -17,6 +17,7 @@ use crate::core::scratch::clear_scratch;
 use crate::core::settings::ScratchSyntax;
 use crate::core::shutdown;
 use crate::core::text_file::{LineEnding, save_text, suggested_file_name};
+use crate::core::untitled;
 use crate::ui::app::{App, Message, Opening};
 use crate::ui::editor;
 use crate::ui::status_bar::keys;
@@ -29,7 +30,7 @@ impl App {
     }
 
     /// Shows `doc` in this window in place of the document it shows now (Ctrl+O, Ctrl+P, Recent,
-    /// Ctrl+N's new file and Ctrl+0), once that one is saved. If the save fails, or `doc` can't
+    /// and Ctrl+0), once that one is saved. If the save fails, or `doc` can't
     /// be opened, the window stays as it is and the status bar says why. The document already
     /// shown is left as it is. A file on a host is fetched first (`open_remote`).
     pub fn open_here(&mut self, doc: Doc) -> Task<Message> {
@@ -101,7 +102,7 @@ impl App {
             return false;
         }
         // A file on a host can't be sent while the window waits, as one here is written below
-        // (`leave_for` sends it first; this is for Ctrl+N, whose dialog has given it time).
+        // (`leave_for` sends it first; this is for one still unsent after that).
         if let Doc::Remote { remote, .. } = &self.doc
             && !self.leave_unsent
             && self.editable()
@@ -119,28 +120,30 @@ impl App {
         !self.editable() || saving || !unsaved || self.save_before_leaving()
     }
 
-    /// Ctrl+N: asks where the new file goes; `NewFilePicked` brings the answer.
-    pub fn new_file(&mut self) -> Task<Message> {
+    /// Ctrl+N: opens a new window on an empty untitled file (`core/untitled.rs`). This window is
+    /// left alone, so nothing here needs saving first.
+    pub fn new_window(&mut self) -> Task<Message> {
         self.menu_open = false;
-        let dialog = self.save_dialog("New file", "untitled.txt".to_string());
-        let document = self.document;
-        Task::perform(dialog.save_file(), |picked| picked).and_then(move |file| {
-            Task::done(Message::NewFilePicked(document, file.path().to_path_buf()))
-        })
+        if let Err(reason) = self.start_untitled_window() {
+            self.set_notice(Some(format!("Couldn't open a new window: {reason}")));
+        }
+        Task::none()
     }
 
-    /// Starts the new file at `path` empty (the dialog has already agreed to replace anything
-    /// there) and opens it (`open_file`). Nothing is emptied while the window can't leave the
-    /// document it shows, since it would then stay on that one beside a file emptied for nothing.
-    pub fn start_new_file(&mut self, path: PathBuf) -> Task<Message> {
-        if !self.saved_for_leaving() {
-            return Task::none();
-        }
-        match empty_file(&self.paths.data_dir, &self.doc, &path) {
-            Ok(()) => self.open_file(path),
-            Err(reason) => {
-                self.set_notice(Some(reason));
-                Task::none()
+    fn start_untitled_window(&self) -> std::io::Result<()> {
+        let draft = untitled::start(&self.paths.data_dir)?;
+        // After `--update` replaced this app's file, Linux reports the old name with this on it.
+        let exe = std::env::current_exe()?;
+        let exe = PathBuf::from(exe.to_string_lossy().trim_end_matches(" (deleted)"));
+        match std::process::Command::new(exe).arg(&draft).spawn() {
+            // Waiting for it to end lets the system forget it; the window carries on by itself.
+            Ok(mut window) => {
+                std::thread::spawn(move || window.wait());
+                Ok(())
+            }
+            Err(error) => {
+                untitled::remove_if_empty(&draft);
+                Err(error)
             }
         }
     }
@@ -155,7 +158,8 @@ impl App {
                 false => Task::none(),
             };
         }
-        if matches!(self.doc, Doc::Scratch) {
+        // As in scratch, there is no file yet, so Ctrl+S asks for one.
+        if matches!(self.doc, Doc::Scratch) || self.untitled_number().is_some() {
             return self.pick_save_path();
         }
         // Not over a file that changed on disk (the status bar asks what to do).
@@ -171,6 +175,9 @@ impl App {
         self.menu_open = false;
         let name = match &self.doc {
             Doc::Scratch => suggested_file_name(self.pane.model.text(), self.scratch_extension()),
+            _ if self.untitled_number().is_some() => {
+                suggested_file_name(self.pane.model.text(), "txt")
+            }
             doc => doc
                 .name()
                 .and_then(|name| Some(name.file_name()?.to_string_lossy().into_owned()))
@@ -250,6 +257,12 @@ impl App {
                 // file now, so none of it waits on this computer to be sent.
                 if let Doc::Remote { remote, .. } = &self.doc {
                     remote_file::forget(&self.paths.data_dir, remote, true);
+                }
+                // Its text is in the new file now, so the untitled file has no more to keep.
+                if self.untitled_number().is_some()
+                    && let Some(draft) = self.doc.path()
+                {
+                    let _ = std::fs::remove_file(draft);
                 }
                 self._doc_lock = lock;
                 self.doc = Doc::File {
@@ -334,8 +347,8 @@ impl App {
     /// became test.sh.txt.
     fn save_dialog(&self, title: &str, name: String) -> rfd::AsyncFileDialog {
         let folder = match &self.doc {
-            Doc::File { path, .. } => path.parent(),
-            Doc::Scratch | Doc::Remote { .. } => Some(self.paths.documents_dir.as_path()),
+            Doc::File { path, .. } if self.untitled_number().is_none() => path.parent(),
+            _ => Some(self.paths.documents_dir.as_path()),
         };
         let dialog = rfd::AsyncFileDialog::new()
             .set_title(title)

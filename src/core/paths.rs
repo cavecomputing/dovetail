@@ -16,7 +16,7 @@ pub struct Paths {
     /// `%LOCALAPPDATA%\<app>` on Windows: holds the scratch space, the recent list and the locks.
     /// Windows keeps it in Local AppData, not Roaming, since these name files on this machine.
     pub data_dir: PathBuf,
-    /// `~/Documents`: where the save dialogs (Save as, New file) start when there is no open file
+    /// `~/Documents`: where the save dialogs (Save as) start when there is no open file
     /// to start beside.
     pub documents_dir: PathBuf,
     /// The SSH config to use in place of ssh's own (`~/.ssh/config`): only set when the folders

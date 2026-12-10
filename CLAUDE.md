@@ -209,8 +209,9 @@ signed ad hoc, so Gatekeeper asks once before its first launch (docs/guide.md). 
 
 One process per window: launching with no file opens scratch, with a file (`.txt`, `.md`, `.json`,
 ...) opens that file. Each launch gets its own window, which plays well with tiling window managers. Opening another
-document from inside the app (Ctrl+O, Ctrl+P, Recent, Ctrl+N, Ctrl+0, a dropped file) replaces the one in the same
-window, once the one being left is saved (`App::open_here`). A process has exactly one window:
+document from inside the app (Ctrl+O, Ctrl+P, Recent, Ctrl+0, a dropped file) replaces the one in the same
+window, once the one being left is saved (`App::open_here`). Ctrl+N is the exception: it starts
+another process on a new empty untitled file (`core/untitled.rs`) and leaves this window alone. A process has exactly one window:
 Settings, the Ctrl+O picker, the Ctrl+P switcher, the Ctrl+Shift+P palette and the menu open over
 it; the assistant pane sits beside the text.
 
@@ -296,6 +297,8 @@ src/
                          beside the running app, checked with `--version`, and renamed over it
                          (the whole `.app` bundle on macOS)
     uri_list.rs          the files in a `text/uri-list`, the form Wayland hands dropped files over in
+    untitled.rs          Ctrl+N's windows: a numbered empty file in the data folder that the new
+                         window opens like any file; deleted when it is saved elsewhere or closed empty
     typing.rs            typing in shell scripts, JSON and YAML: pairs that close themselves, and
                          Enter that indents a block and lines up the line that ends one
     review.rs            suggested edits waiting in a pane, and the display text that shows
@@ -330,7 +333,7 @@ src/
     rewrite_actions.rs   App's handlers for a rewrite (Ctrl+R): the read-only original beside the
                          draft, Ctrl+S writing the draft over it, ending and resuming
     file_actions.rs      App's handlers for opening a document in the window's place (Ctrl+O,
-                         Ctrl+P, Ctrl+0), New file (Ctrl+N), Save (Ctrl+S), Save as, and scratch's
+                         Ctrl+P, Ctrl+0), New window (Ctrl+N), Save (Ctrl+S), Save as, and scratch's
                          Save selection (the selected text to a file of its own)
     remote_actions.rs    App's handlers for a file on a host: fetching it off the UI thread before
                          the window shows it, and Reload and Keep mine when it changed there

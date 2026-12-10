@@ -16,8 +16,8 @@ Dovetail is built from this repository on your machine. First install what it ne
   `sudo apt install libxkbcommon-x11-0 libwayland-client0 libvulkan1` (Arch and Omarchy have them).
   The Save dialogs need a file-chooser portal (xdg-desktop-portal with its -gtk, -gnome or
   -kde backend) or `zenity`. GNOME and KDE come with one; on Hyprland, Sway and other tiling setups,
-  install `xdg-desktop-portal-gtk` next to the compositor's own portal. Without one, Ctrl+N
-  and Save as do nothing. Ctrl+O is the app's own and needs neither.
+  install `xdg-desktop-portal-gtk` next to the compositor's own portal. Without one, Save as
+  does nothing. Ctrl+O is the app's own and needs neither.
 - **macOS**: Xcode's command line tools: `xcode-select --install`.
 - **Windows**: [Git](https://git-scm.com/download/win), which Windows doesn't come with. Then
   rustup-init.exe from rustup.rs: when it says the C++ build tools are missing, take its quick
@@ -129,7 +129,7 @@ scroll position. It is a plain `scratch.txt` in the data folder (on Linux,
 `~/.local/share/dovetail/scratch.txt`), readable without the app.
 
 **One document per window.** Each launch is its own window and process, which suits tiling window
-managers. Opening from inside the app (Ctrl+O, Ctrl+P, the ☰ menu, Ctrl+N, Ctrl+0 for scratch, or
+managers. Opening from inside the app (Ctrl+O, Ctrl+P, the ☰ menu, Ctrl+0 for scratch, or
 dropping a file from a file manager onto the window) swaps the document in the same window: the one
 you're leaving is saved first, and if that save fails, or the new one can't be opened, the window
 stays as it was and the status bar says why. A document is edited in one window at a time: a second window on the same file, or on scratch, opens
@@ -150,13 +150,13 @@ The rows are always this computer's folders. A host from your SSH config and a c
 start of the box (`web1:`) is a folder on that host instead: see
 [Files over SSH](#files-over-ssh).
 
-**The status bar**, left to right: the ☰ menu (New file, Open, Open recent, Save as (in scratch, Save to a file and Save selection as), Undo,
+**The status bar**, left to right: the ☰ menu (New window, Open, Open recent, Save as (in scratch, Save to a file and Save selection as), Undo,
 Redo, Find, Replace, Go to line, Line numbers, Word wrap, Settings, Scratch; Ctrl+P and Open recent list the recent files), the save dot, any problem
 in orange (a failed save, a file that isn't valid JSON, say), and the file's path (or Scratch); on
 the right, words and tokens (of the selection while some text is selected: `12 of 44 words`), the line and column if switched on, then the assistant button. The token count is an estimate, one token for every four bytes of the text (hover to
 see that), which is within about a tenth of what OpenAI's, Claude's and Gemini's tokenizers count on prose and code.
 
-**Markdown** files (`.md` and `.markdown`) open like `.txt` files: type `notes.md` as the name in New file or Save as to make one. Those two save
+**Markdown** files (`.md` and `.markdown`) open like `.txt` files: type `notes.md` as the name in the Ctrl+O picker or Save as to make one. Those two save
 a name exactly as you type it, whatever its extension (`test.sh` stays `test.sh`). They are coloured
 as you type: headings, list markers and task boxes, quotes, code, bold, italic, struck text and
 links. Nothing is rendered: the text stays exactly as typed, markers and all. Enter continues a
@@ -228,7 +228,7 @@ Shortcuts are written with Ctrl; on macOS use ⌘ (the app's menu and hints show
 
 | Key | What it does |
 |---|---|
-| Ctrl+N | New file: asks where, then opens it, empty, as Ctrl+O would. Choosing an existing file empties it (the dialog asks first); a file open in any window is refused |
+| Ctrl+N | New window: a second window, empty and ready to type in, with nothing asked. It is called Untitled 1, 2, ... until Ctrl+S (or Save as) asks where to save it. Closing it with nothing typed leaves nothing behind; text you typed is kept in the app's data folder and is listed under Recent as `untitled-N.txt`. This window is left as it is |
 | Ctrl+O | Open a file in this window: Enter or → goes into a folder, ← goes up one, Enter opens a file |
 | Ctrl+P | Scratch and the most recent files, numbered 0 (scratch) to 9: type part of a name or its folder to find any of the last 50 files opened, ↑ and ↓ to choose, Enter to open. With nothing typed a row's number opens it; Ctrl+number does at any time |
 | Ctrl+Shift+P | The command palette: the tools for the kind of file open (Format JSON and Minify JSON in a `.json` file, New Host block in an SSH config). Type part of a name, ↑ and ↓ to choose, Enter to run |

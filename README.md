@@ -56,7 +56,7 @@ ready-made app on the [releases page](https://github.com/cavecomputing/dovetail/
 
 | Key | What it does |
 |---|---|
-| Ctrl+N | New file |
+| Ctrl+N | New window |
 | Ctrl+O | Open a file |
 | Ctrl+P | Scratch and recent files |
 | Ctrl+Shift+P | Tools for the open file (format JSON, and so on) |
