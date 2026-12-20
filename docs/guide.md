@@ -231,6 +231,24 @@ Where things live:
 | macOS | `~/Library/Application Support/dovetail/` | the same folder |
 | Windows | `%APPDATA%\dovetail\` | `%LOCALAPPDATA%\dovetail\` |
 
+### Recover an earlier save
+
+History starts off. With a saved local file open, go to **Settings → saving → View history**,
+then **Enable for this file**. This applies only to that file's path. On subsequent edits the
+editor keeps up to five previous saves, newest first. Copies survive a restart. To bring one
+back, return to **View history** and choose **Restore** beside its age and preview. The text
+changes in the current window and autosaves as usual. Ctrl+Z undoes the text change.
+
+Copies include the file path and contents in **plain text** under `recovery/` in the data
+folder above. Leave history off for sensitive files. Common private paths such as `.ssh/`,
+dotfiles, `settings.toml`, key files and certain credential names are excluded, but the editor
+can't identify every secret. To stop and remove copies, choose **Turn off and clear history**
+and confirm **Delete copies**. Do this before reusing a path for sensitive material.
+
+History skips files over 256 KiB, scratch, untitled windows, rewrite drafts and files on SSH
+hosts. Saving the document takes priority if a recovery copy can't be written. Keep separate
+backups of important files.
+
 ## Keys
 
 Shortcuts are written with Ctrl; on macOS use ⌘ (the app's menu and hints show them that way).
@@ -543,7 +561,7 @@ Changes apply at once and are saved to `settings.toml`, whose path the status ba
 |---|---|
 | appearance | `theme`: dark (default), light or system. `font_size` (14). `reading_mode`: full width (default) or comfort, which caps lines at 80 characters (adjustable) |
 | editor | `tab_spaces`: Tab inserts 4 spaces (YAML files use their own step, 2 if new). `word_wrap` (on). `line_numbers` left of the text (off; Ctrl+Shift+L). `show_whitespace`: mark tabs and spaces and show file line endings (off). `colour_markup`: colour for XML tags and `{{macros}}` (on). `scratch_syntax`: `markdown` or `plain`, the rules scratch follows (markdown). `show_line_col`: line and column in the status bar (off) |
-| saving | `autosave_delay_ms`: pause in typing before an autosave (500) |
+| saving | `autosave_delay_ms`: pause in typing before an autosave (500). [File history](#recover-an-earlier-save) is a per-file choice (off) stored separately from `settings.toml`. |
 | assistant | `base_url` (`https://api.openai.com/v1`). `model` (none: the pane asks for one). `request_format` (responses). `api_key` (none; kept in the system keyring when there is one, see above). Test connection |
 | window | `window_controls`, the minimise, maximise and close buttons: auto (default) hides them under a tiling window manager (Hyprland, Sway, i3, niri, river) and shows them elsewhere; or show, or hide. Not on macOS, which keeps its own |
 | shortcuts | Every keyboard shortcut, written the way your OS writes them (⌘ on macOS). Only a reference for now: they can't be changed |

@@ -11,6 +11,7 @@ pub mod markup;
 pub mod opened;
 pub mod paths;
 pub mod recent;
+pub mod recovery;
 pub mod remote;
 pub mod remote_file;
 pub mod review;

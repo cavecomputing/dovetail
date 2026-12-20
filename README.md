@@ -14,6 +14,9 @@ which suits a tiling window manager. There is no save prompt, because there is n
 It colours Markdown, JSON, YAML, TOML, INI, shell scripts and SSH config, and tells you in the
 status bar where a data or config file stops being valid. It never changes your text to do it.
 
+Settings can show tabs, spaces and line endings. For a local file, you can also opt into
+[recovery history](docs/guide.md#recover-an-earlier-save) to restore one of its last five saves.
+
 It opens files on your SSH hosts as well (`Ctrl+O`, then `host:path`, as rclone writes one), and
 saves them back so that a dropped connection never costs you text.
 

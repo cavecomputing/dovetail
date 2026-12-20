@@ -33,6 +33,7 @@ use crate::core::untitled;
 use crate::core::update::{self, Check};
 use crate::ui::assistant_actions::{Assistant, AssistantAction, CardState};
 use crate::ui::editor::{Decision, EDITOR_ID, ORIGINAL_ID, Pane};
+use crate::ui::file_actions::{HistoryAction, HistoryPanel};
 use crate::ui::find_bar::{self, Find, FindAction};
 use crate::ui::palette::{self, Palette};
 use crate::ui::picker::{self, Picker, PickerAction};
@@ -88,6 +89,7 @@ pub struct App {
     pub palette: Option<Palette>,
     /// Whether the Settings panel is open over the document.
     pub settings_open: bool,
+    pub file_history: HistoryPanel,
     /// Whether the view opens at a saved top line, rather than around the cursor.
     scroll_restored: bool,
     /// Why the text must not be edited (open in another window, or it can't be saved); `None`
@@ -273,6 +275,7 @@ pub enum Message {
     /// Reload's answer for a file on a host, for the document with this number.
     Reloaded(u64, Result<Fetched, String>),
     OpenSettings,
+    FileHistory(HistoryAction),
     CheckUpdate,
     CheckedUpdate(Result<Check, String>),
     InstallUpdate,
@@ -448,6 +451,7 @@ impl App {
             picker: None,
             palette: None,
             settings_open: false,
+            file_history: HistoryPanel::Closed,
             scroll_restored: opened.scroll_line.is_some(),
             read_only_reason: opened.read_only_reason,
             syntax_problem: None,
@@ -502,6 +506,7 @@ impl App {
         self.remember_place();
         self.forget_host_file();
         self.document += 1;
+        self.file_history = HistoryPanel::Closed;
         self.pane = pane_for(&opened);
         self.counts = Counts::of(&opened.text);
         self.uncounted_edit = None;
@@ -936,6 +941,7 @@ impl App {
             // Esc, or a click outside: closes the menu, the picker, the switcher, the palette and
             // Settings. With none of them open, Esc closes the find bar.
             Message::CloseMenu => {
+                self.file_history = HistoryPanel::Closed;
                 let closed = self.close_panels() | std::mem::take(&mut self.settings_open);
                 // The find bar sits under all of those, so it closes on an Esc of its own, after
                 // the go to line box over it. Then Esc lets go of Ctrl+D's other places.
@@ -992,6 +998,7 @@ impl App {
                 }
                 return self.open_file(path);
             }
+            Message::FileHistory(action) => return self.history_action(action),
             Message::CheckUpdate => {
                 if !matches!(
                     self.update_status,
@@ -1024,6 +1031,7 @@ impl App {
                 }
             }
             Message::OpenSettings => {
+                self.file_history = HistoryPanel::Closed;
                 self.close_panels();
                 if std::mem::replace(&mut self.settings_open, true) {
                     return Task::none();
@@ -1940,6 +1948,55 @@ mod tests {
         assert!(app.snapshot().waiting.is_empty());
         assert!(app.assistant.cards.is_empty());
         assert_eq!(app.pane.model.text(), "Stay cold.");
+    }
+
+    #[test]
+    fn restore_is_explicit_undoable_and_obeys_disk_conflicts() {
+        let (_dir, paths, mut app, notes) = scratch_window("");
+        let _ = app.update(Message::OpenSettings);
+        let _ = app.history_action(HistoryAction::Enable);
+        assert!(!paths.data_dir.join("recovery").exists());
+        let _ = app.update(Message::OpenPath(notes.clone()));
+        let _ = app.update(Message::OpenSettings);
+        let _ = app.history_action(HistoryAction::View);
+        let _ = app.history_action(HistoryAction::Enable);
+        let _ = app.update(Message::CloseMenu);
+        let _ = app.update(Message::Edit(Action::Edit(Edit::Insert('!'))));
+        assert!(app.save_before_leaving());
+        assert_eq!(std::fs::read_to_string(&notes).unwrap(), "!# notes\r\n");
+        let _ = app.update(Message::OpenSettings);
+        let _ = app.history_action(HistoryAction::View);
+        assert_eq!(app.pane.model.text(), "!# notes\n");
+        let _ = app.history_action(HistoryAction::Restore(0));
+        assert_eq!(app.pane.model.text(), "# notes\n");
+        assert!(app.autosaver.pending());
+        assert!(app.save_before_leaving());
+        assert_eq!(std::fs::read_to_string(&notes).unwrap(), "# notes\r\n");
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.pane.model.text(), "!# notes\n");
+        assert!(app.save_before_leaving());
+        let _ = app.update(Message::OpenSettings);
+        let _ = app.history_action(HistoryAction::View);
+        std::fs::write(&notes, "external").unwrap();
+        let _ = app.history_action(HistoryAction::Restore(0));
+        assert_eq!(app.pane.model.text(), "!# notes\n");
+        assert_eq!(std::fs::read_to_string(&notes).unwrap(), "external");
+    }
+
+    #[test]
+    fn restore_after_reopening_recovers_the_original_breaks_and_mark() {
+        let (_dir, paths, mut app, notes) = scratch_window("");
+        let original = "\u{feff}one\r\ntwo\n";
+        std::fs::write(&notes, original).unwrap();
+        crate::core::recovery::enable(&paths.data_dir, &notes).unwrap();
+        crate::core::recovery::remember(&paths.data_dir, &notes, "after", None).unwrap();
+        std::fs::write(&notes, "after").unwrap();
+        let _ = app.update(Message::OpenPath(notes.clone()));
+        let _ = app.update(Message::OpenSettings);
+        let _ = app.history_action(HistoryAction::View);
+        let _ = app.history_action(HistoryAction::Restore(0));
+        assert!(app.save_before_leaving());
+        assert_eq!(std::fs::read_to_string(&notes).unwrap(), original);
     }
 
     #[test]

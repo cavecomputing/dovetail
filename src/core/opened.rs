@@ -368,7 +368,12 @@ pub fn write_doc(
             path,
             line_ending,
             bom,
-        } => save_text(path, &text, line_ending.clone(), *bom, disk_stamp),
+        } => {
+            if let Err(error) = crate::core::recovery::remember(data_dir, path, &text, disk_stamp) {
+                eprintln!("Could not keep a recovery copy: {error}");
+            }
+            save_text(path, &text, line_ending.clone(), *bom, disk_stamp)
+        }
         Doc::Remote {
             remote,
             line_ending,

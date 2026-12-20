@@ -10,17 +10,114 @@ use iced::widget::operation::focus;
 
 use crate::core::opened::{Doc, open_in_place, opened_remote, save_as};
 use crate::core::recent::same_file;
+use crate::core::recovery::{self, History};
 use crate::core::remote_file;
 use crate::core::rewrite::remove_draft;
-use crate::core::save::failure_reason;
+use crate::core::save::{SaveState, failure_reason};
 use crate::core::scratch::clear_scratch;
 use crate::core::settings::ScratchSyntax;
 use crate::core::shutdown;
-use crate::core::text_file::{LineEnding, save_text, suggested_file_name};
+use crate::core::text_file::{LineEnding, changed_on_disk, decode, save_text, suggested_file_name};
 use crate::core::untitled;
 use crate::ui::app::{App, Message, Opening};
 use crate::ui::editor;
 use crate::ui::status_bar::keys;
+
+pub enum HistoryPanel {
+    Closed,
+    Off,
+    On(History),
+    ConfirmClear(History),
+    Failed(String),
+}
+
+#[derive(Debug, Clone)]
+pub enum HistoryAction {
+    View,
+    Enable,
+    AskClear,
+    Clear,
+    Restore(usize),
+}
+
+impl App {
+    pub fn history_available(&self) -> bool {
+        self.doc.path().is_some()
+            && self.untitled_number().is_none()
+            && self.original.is_none()
+            && self.editable()
+            && self._doc_lock.is_some()
+    }
+
+    pub fn history_action(&mut self, action: HistoryAction) -> iced::Task<Message> {
+        if !self.settings_open || !self.history_available() {
+            return iced::Task::none();
+        }
+        let Some(path) = self.doc.path() else {
+            return iced::Task::none();
+        };
+        let data = &self.paths.data_dir;
+        if self.autosaver.state() != SaveState::Saved
+            || self.disk_conflict
+            || changed_on_disk(path, self.disk_stamp)
+        {
+            self.file_history = HistoryPanel::Failed("Save or reload the file first".into());
+            return iced::Task::none();
+        }
+        let result = match (&self.file_history, action) {
+            (_, HistoryAction::View) => recovery::load(data, path),
+            (HistoryPanel::Off, HistoryAction::Enable) => recovery::enable(data, path).map(Some),
+            (HistoryPanel::On(_), HistoryAction::AskClear) => {
+                if let HistoryPanel::On(history) =
+                    std::mem::replace(&mut self.file_history, HistoryPanel::Closed)
+                {
+                    self.file_history = HistoryPanel::ConfirmClear(history);
+                }
+                return iced::Task::none();
+            }
+            (HistoryPanel::ConfirmClear(history), HistoryAction::Clear)
+                if history.matches(path) =>
+            {
+                history.clear(data).map(|()| None)
+            }
+            (HistoryPanel::On(history), HistoryAction::Restore(index)) if history.matches(path) => {
+                let Some(version) = history.versions.get(index) else {
+                    return iced::Task::none();
+                };
+                if self.pane.reviewing() {
+                    self.file_history =
+                        HistoryPanel::Failed("Finish reviewing suggestions first".into());
+                    return iced::Task::none();
+                }
+                let Ok(file) = decode(version.text.as_bytes().to_vec()) else {
+                    self.file_history = HistoryPanel::Failed("Invalid recovery copy".into());
+                    return iced::Task::none();
+                };
+                if file.text != self.pane.model.text() {
+                    self.pane
+                        .replace(0..self.pane.model.text().len(), &file.text);
+                    if let Doc::File {
+                        line_ending, bom, ..
+                    } = &mut self.doc
+                    {
+                        *line_ending = file.line_ending;
+                        *bom = file.bom;
+                    }
+                    self.text_changed();
+                    self.set_notice(Some(keys("Restored · Ctrl+Z undoes")));
+                }
+                return self.update(Message::CloseMenu);
+            }
+            _ => return iced::Task::none(),
+        };
+        self.file_history = match result {
+            Ok(None) => HistoryPanel::Off,
+            Ok(Some(history)) => HistoryPanel::On(history),
+            Err(error) => HistoryPanel::Failed(error.to_string()),
+        };
+        iced::Task::none()
+    }
+}
 
 impl App {
     /// Opens the file at `path` in this window (`open_here`). A file on a host comes as
@@ -232,6 +329,7 @@ impl App {
             && self.autosaver.pending()
             && self.original.is_none()
         {
+            let _ = recovery::remember(data_dir, current, text, self.disk_stamp);
             let _ = save_text(current, text, line_ending.clone(), bom, self.disk_stamp);
         }
         match save_as(data_dir, &self.doc, &path, text, line_ending.clone(), bom) {
@@ -264,6 +362,7 @@ impl App {
                 {
                     let _ = std::fs::remove_file(draft);
                 }
+                self.file_history = HistoryPanel::Closed;
                 self._doc_lock = lock;
                 self.doc = Doc::File {
                     path,

@@ -15,6 +15,7 @@ use crate::core::update::Check;
 use crate::ui::app::{App, Message};
 use crate::ui::assistant_actions::AssistantAction;
 use crate::ui::editor;
+use crate::ui::file_actions::{HistoryAction, HistoryPanel};
 use crate::ui::highlighter::{Highlight, highlight_format};
 use crate::ui::status_bar::{bar, dot, glyph_button, hint, keys, small};
 use crate::ui::theme::{self, GLYPH_CLOSE, GLYPH_MENU, Roles, bold, icon_button};
@@ -84,6 +85,75 @@ fn update_header(
         Update::Failed(error) => warning(error.clone()),
     };
     header.push(status).into()
+}
+
+fn history_rows(panel: &HistoryPanel) -> Element<'_, Message> {
+    let action =
+        |name: &str, action| value_button(name.into(), Look::Action, Message::FileHistory(action));
+    let manage = setting_row("file_history", action("View history", HistoryAction::View));
+    match panel {
+        HistoryPanel::Closed => manage,
+        HistoryPanel::Failed(error) => column![manage, warning(error.clone())].into(),
+        HistoryPanel::Off => column![
+            setting_row("file_history", value_text("off", Token::Literal)),
+            comment("Keep up to 5 earlier saves of this file in plain text (256 KiB each)."),
+            comment("Leave off for sensitive files."),
+            action("Enable for this file", HistoryAction::Enable),
+        ]
+        .into(),
+        HistoryPanel::ConfirmClear(_) => column![
+            warning("Delete this file's recovery copies and stop keeping history?".into()),
+            row![
+                action("Cancel", HistoryAction::View),
+                action("Delete copies", HistoryAction::Clear)
+            ]
+            .spacing(CH),
+        ]
+        .into(),
+        HistoryPanel::On(history) => {
+            let mut rows = column![
+                setting_row("file_history", value_text("on", Token::Literal)),
+                comment(
+                    "Previous saves · newest first · Restore replaces the text in one undo step"
+                ),
+            ];
+            if history.versions.is_empty() {
+                rows = rows.push(comment("No previous saves yet"));
+            }
+            for (index, version) in history.versions.iter().enumerate() {
+                let elapsed = version.saved.elapsed().unwrap_or_default().as_secs();
+                let age = match elapsed {
+                    0..60 => format!("{elapsed}s"),
+                    60..3600 => format!("{}m", elapsed / 60),
+                    3600..86400 => format!("{}h", elapsed / 3600),
+                    _ => format!("{}d", elapsed / 86400),
+                };
+                let preview: String = version
+                    .text
+                    .trim_start()
+                    .chars()
+                    .take(38)
+                    .map(|c| if c.is_control() { ' ' } else { c })
+                    .collect();
+                rows = rows.push(
+                    row![
+                        action("Restore", HistoryAction::Restore(index)),
+                        comment(format!(
+                            "{age} ago · {} bytes · {preview}",
+                            version.text.len()
+                        )),
+                    ]
+                    .spacing(CH)
+                    .align_y(iced::Center),
+                );
+            }
+            rows.push(action(
+                "Turn off and clear history",
+                HistoryAction::AskClear,
+            ))
+            .into()
+        }
+    }
 }
 
 pub fn view(app: &App) -> Element<'_, Message> {
@@ -204,19 +274,20 @@ pub fn view(app: &App) -> Element<'_, Message> {
     );
 
     let delay = settings.autosave_delay_ms;
-    let saving = section(
-        "saving",
-        vec![setting_row(
-            "autosave_delay_ms",
-            stepper(
-                delay.to_string(),
-                changed(settings, |s| {
-                    s.autosave_delay_ms = delay.saturating_sub(250)
-                }),
-                changed(settings, |s| s.autosave_delay_ms = delay + 250),
-            ),
-        )],
-    );
+    let mut saving = vec![setting_row(
+        "autosave_delay_ms",
+        stepper(
+            delay.to_string(),
+            changed(settings, |s| {
+                s.autosave_delay_ms = delay.saturating_sub(250)
+            }),
+            changed(settings, |s| s.autosave_delay_ms = delay + 250),
+        ),
+    )];
+    if app.history_available() {
+        saving.push(history_rows(&app.file_history));
+    }
+    let saving = section("saving", saving);
 
     let format = settings.request_format;
     let assistant = section(
