@@ -11,6 +11,7 @@ use crate::core::settings::{
     WindowControls,
 };
 use crate::core::syntax::Token;
+use crate::core::update::Check;
 use crate::ui::app::{App, Message};
 use crate::ui::assistant_actions::AssistantAction;
 use crate::ui::editor;
@@ -34,6 +35,55 @@ pub enum Connection {
     /// It answered, with this text (maybe empty).
     Passed(String),
     Failed(String),
+}
+
+#[derive(Debug, Default)]
+pub enum Update {
+    #[default]
+    Idle,
+    Checking,
+    Checked(Check),
+    Installing(String),
+    Installed(String),
+    Failed(String),
+}
+
+fn update_header(
+    update: &Update,
+    close: iced::widget::Button<'static, Message>,
+) -> Element<'static, Message> {
+    let version = coloured(
+        concat!("# version ", env!("CARGO_PKG_VERSION")),
+        Token::Comment,
+    );
+    let action = |label: &str, message| value_button(label.to_owned(), Look::Action, message);
+    let mut line = row![version].align_y(iced::Center).spacing(CH);
+    if !matches!(
+        update,
+        Update::Checking | Update::Installing(_) | Update::Installed(_)
+    ) {
+        line = line.push(action("Check for updates", Message::CheckUpdate));
+    }
+    let header = column![line.push(space().width(Fill)).push(close)];
+    let status: Element<'_, Message> = match update {
+        Update::Idle => return header.into(),
+        Update::Checking => comment("Checking for updates…"),
+        Update::Checked(Check::Current(tag)) => {
+            ok_line(format!("Up to date · Latest stable {tag}"))
+        }
+        Update::Checked(Check::Available(release)) => row![
+            coloured(format!("# Available {}", release.tag), Token::String),
+            action("Install update", Message::InstallUpdate),
+        ]
+        .spacing(CH)
+        .align_y(iced::Center)
+        .into(),
+        Update::Checked(Check::Manual(reason)) => comment(reason),
+        Update::Installing(tag) => comment(format!("Installing {tag}…")),
+        Update::Installed(tag) => ok_line(format!("Installed {tag} · Restart to finish")),
+        Update::Failed(error) => warning(error.clone()),
+    };
+    header.push(status).into()
 }
 
 pub fn view(app: &App) -> Element<'_, Message> {
@@ -233,8 +283,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
         .padding(0)
         .style(icon_button)
         .on_press(Message::CloseMenu);
-    let version = comment(concat!("version ", env!("CARGO_PKG_VERSION")));
-    let header = row![version, close].align_y(iced::Center);
+    let header = update_header(&app.update_status, close);
 
     // A blank line between sections, as in a file.
     let mut page = column![header, appearance, editor, saving, assistant].spacing(LINE);

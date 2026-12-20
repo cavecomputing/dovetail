@@ -46,8 +46,10 @@ On Windows, run this in PowerShell from the `dovetail` folder:
 powershell -ExecutionPolicy Bypass -File scripts\install-windows.ps1
 ```
 
-The first build takes a few minutes. To update, `git pull` and run the script again. Your settings
-and scratchpad are kept.
+The first build takes a few minutes. For stable releases, open Settings (`Ctrl+,`), choose
+**Check for updates** beside the version, then **Install update**. Restart when you're ready.
+`dovetail --update` checks and installs in one step. Use your package manager for packaged
+installs. To follow development on `main`, run `git pull` and the install script again.
 
 Arch users can build a package instead (`cd packaging/arch && makepkg -si`), and macOS has a
 ready-made app on the [releases page](https://github.com/cavecomputing/dovetail/releases).

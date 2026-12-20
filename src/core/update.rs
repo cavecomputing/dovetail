@@ -1,4 +1,4 @@
-//! `--update`: the latest GitHub release's build for this system, put where the running app is.
+//! Settings and `--update`: the latest GitHub release's build for this system, put where the running app is.
 //! Releases carry a Linux x86_64 `.tar.gz`, a Windows x86_64 `.zip` and a macOS universal `.zip`
 //! holding the app bundle (see `.github/workflows/release.yml`); anything else builds from source.
 
@@ -8,17 +8,56 @@ use std::process::Command;
 use std::time::Duration;
 
 use crate::brand;
+use crate::core::{lock, paths::Paths};
 
-/// Checks for a newer release and, if there is one, puts it in place of this app. Returns the line
-/// to print.
+const CURRENT: &str = env!("CARGO_PKG_VERSION");
+
+#[derive(Debug, Clone)]
+pub enum Check {
+    Current(String),
+    Available(Release),
+    Manual(String),
+}
+
+/// Keep the exact build the user agreed to install, even if another release appears.
+#[derive(Debug, Clone)]
+pub struct Release {
+    pub tag: String,
+    name: String,
+    url: String,
+}
+
 pub fn run() -> Result<String, String> {
-    let current = env!("CARGO_PKG_VERSION");
-    let client = reqwest::blocking::Client::builder()
-        .user_agent(format!("{}/{current}", brand::BIN_NAME))
+    match check()? {
+        Check::Current(tag) => Ok(format!("v{CURRENT} is up to date (latest stable: {tag})")),
+        Check::Manual(reason) => Err(reason),
+        Check::Available(release) => {
+            install(&release)?;
+            Ok(format!("updated v{CURRENT} to {}", release.tag))
+        }
+    }
+}
+
+fn client() -> Result<reqwest::blocking::Client, String> {
+    reqwest::blocking::Client::builder()
+        .user_agent(format!("{}/{CURRENT}", brand::BIN_NAME))
         .timeout(Duration::from_secs(120))
         .build()
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| error.to_string())
+}
 
+fn target() -> Result<PathBuf, String> {
+    let exe = std::env::current_exe()
+        .map_err(|error| format!("couldn't tell where this app is: {error}"))?;
+    if !exe.is_file() {
+        return Err("the app has moved or been updated. Restart to finish".into());
+    }
+    Ok(install_target(&exe))
+}
+
+/// Only release metadata is fetched here. GitHub's latest endpoint excludes pre-releases.
+pub fn check() -> Result<Check, String> {
+    let client = client()?;
     let url = format!(
         "https://api.github.com/repos/{}/releases/latest",
         brand::REPO
@@ -29,52 +68,107 @@ pub fn run() -> Result<String, String> {
         .send()
         .and_then(|answer| answer.error_for_status())
         .and_then(|answer| answer.json())
-        .map_err(|error| format!("couldn't ask GitHub for the latest release: {error}"))?;
+        .map_err(|error| {
+            format!("Couldn't reach GitHub. Check your connection and try again: {error}")
+        })?;
+    offer(&release, &target()?)
+}
+
+fn packaged(target: &Path) -> bool {
+    ["/usr/bin", "/bin", "/nix/store", "/snap", "/app/bin"]
+        .iter()
+        .any(|dir| target.starts_with(dir))
+        || target.components().any(|part| {
+            matches!(
+                part.as_os_str().to_str(),
+                Some("Cellar" | "Caskroom" | "WindowsApps" | "WinGet" | "scoop")
+            )
+        })
+}
+
+fn offer(release: &serde_json::Value, target: &Path) -> Result<Check, String> {
     let tag = release["tag_name"]
         .as_str()
         .ok_or("GitHub's answer had no tag_name")?;
-    if !newer(tag, current) {
-        return Ok(format!("v{current} is the latest release, nothing to do"));
+    let version = tag.strip_prefix('v').unwrap_or_default();
+    if release["prerelease"] == true
+        || release["draft"] == true
+        || version.split('.').count() != 3
+        || !version.split('.').all(|part| part.parse::<u64>().is_ok())
+    {
+        return Err("GitHub didn't return a stable version. Try again later".into());
     }
-    let download = release["assets"]
+    if packaged(target) {
+        return Ok(Check::Manual(format!(
+            "Latest stable {tag} · Update with your package manager"
+        )));
+    }
+    if !newer(tag, CURRENT) {
+        return Ok(Check::Current(tag.into()));
+    }
+    let missing = || {
+        Check::Manual(format!(
+            "{tag} has no build for this system. Build from source at https://github.com/{}",
+            brand::REPO
+        ))
+    };
+    let Some(suffix) = archive_suffix() else {
+        return Ok(missing());
+    };
+    let name = format!("{}-{version}{suffix}", brand::BIN_NAME);
+    let Some(asset) = release["assets"]
         .as_array()
         .into_iter()
         .flatten()
-        .find(|asset| match (asset["name"].as_str(), archive_suffix()) {
-            (Some(name), Some(suffix)) => name.ends_with(suffix),
-            _ => false,
-        })
-        .ok_or_else(|| {
-            format!(
-                "{tag} is out, but it has no build for this system: build it from \
-                 https://github.com/{} with cargo",
-                brand::REPO
-            )
-        })?;
-    let name = download["name"].as_str().unwrap_or_default();
-    let url = download["browser_download_url"]
+        .find(|asset| asset["name"] == name)
+    else {
+        return Ok(missing());
+    };
+    let url = asset["browser_download_url"]
         .as_str()
-        .ok_or("the release had no download link")?;
+        .filter(|url| url.starts_with("https://"))
+        .ok_or("the release had no secure download link. Try again later")?;
+    Ok(Check::Available(Release {
+        tag: tag.into(),
+        name,
+        url: url.into(),
+    }))
+}
 
-    let exe = std::env::current_exe()
-        .map_err(|error| format!("couldn't tell where this app is: {error}"))?;
-    let target = install_target(&exe);
+/// The same lock covers every window and the command line, including the download.
+pub fn install(release: &Release) -> Result<(), String> {
+    let _lock =
+        lock::claim_lock(&Paths::detect().data_dir.join("locks/update.lock")).map_err(|error| {
+            match error {
+                std::fs::TryLockError::WouldBlock => {
+                    "Another update is running. Wait for it to finish".to_string()
+                }
+                _ => format!("Couldn't lock the update. Check data folder permissions: {error}"),
+            }
+        })?;
+    let target = target()?;
+    if packaged(&target) {
+        return Err("Update with your package manager".into());
+    }
+    let client = client()?;
     // Everything is unpacked beside the target, so the last step is a rename on one filesystem.
     let work = work_folder_beside(&target);
     std::fs::create_dir(&work).map_err(|error| {
         format!(
-            "couldn't write beside {} ({error}); if it's installed where only an administrator \
-             can write, run the update as one, with sudo on Linux",
+            "couldn't write beside {} ({error}). Check folder permissions or install in a writable folder",
             target.display()
         )
     })?;
-    let swapped = download_and_swap(&client, url, name, &work, &target, tag);
+    let result = download_and_swap(
+        &client,
+        &release.url,
+        &release.name,
+        &work,
+        &target,
+        &release.tag,
+    );
     let _ = std::fs::remove_dir_all(&work);
-    swapped?;
-    Ok(format!(
-        "updated v{current} to {tag} · {}",
-        target.display()
-    ))
+    result
 }
 
 /// Whether the release tagged `tag` (`v0.7.1`) is newer than `current` (`0.7.0`), number by number,
@@ -172,7 +266,11 @@ fn download_and_swap(
     let (fresh, fresh_exe) = if cfg!(target_os = "macos") {
         let bundle = folder.join(format!("{}.app", brand::APP_NAME));
         let program = bundle.join("Contents").join("MacOS").join(brand::APP_NAME);
-        (bundle, program)
+        if target.is_file() {
+            (program.clone(), program)
+        } else {
+            (bundle, program)
+        }
     } else {
         (folder.join(&exe_name), folder.join(&exe_name))
     };
@@ -186,9 +284,14 @@ fn download_and_swap(
                 brand::APP_NAME
             )
         })?;
-    if !String::from_utf8_lossy(&version.stdout)
-        .trim_end()
-        .ends_with(tag.trim_start_matches('v'))
+    if !version.status.success() {
+        return Err(format!(
+            "{tag} couldn't start here. Keep this version or build from source. {}",
+            String::from_utf8_lossy(&version.stderr).trim()
+        ));
+    }
+    if String::from_utf8_lossy(&version.stdout).trim_end()
+        != format!("{} {}", brand::BIN_NAME, tag.trim_start_matches('v'))
     {
         return Err(format!(
             "the download isn't {}, so it was not installed",
@@ -226,6 +329,26 @@ fn swap(target: &Path, fresh: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn check_offers_only_the_matching_stable_build() {
+        let path = Path::new("tools/editor");
+        let mut release = serde_json::json!({"tag_name": format!("v{CURRENT}")});
+        assert!(matches!(offer(&release, path), Ok(Check::Current(_))));
+        release["tag_name"] = "v99.1.0".into();
+        assert!(matches!(offer(&release, path), Ok(Check::Manual(_))));
+        if let Some(suffix) = archive_suffix() {
+            let name = format!("{}-99.1.0{suffix}", brand::BIN_NAME);
+            release["assets"] = serde_json::json!([{"name": name, "browser_download_url":"https://example.org/file"}]);
+            assert!(matches!(offer(&release, path), Ok(Check::Available(_))));
+            assert!(
+                matches!(offer(&release, Path::new("/usr/bin/editor")), Ok(Check::Manual(reason)) if reason.contains("package manager"))
+            );
+        }
+        release["prerelease"] = true.into();
+        assert!(offer(&release, path).is_err());
+        assert!(offer(&serde_json::json!({"tag_name": "v99.1.0-beta"}), path).is_err());
+    }
 
     #[test]
     fn newer_compares_number_by_number() {

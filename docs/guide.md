@@ -84,7 +84,7 @@ before, delete `~/.local/bin/dovetail` and
 
 ### Updating and uninstalling
 
-To update, run `git pull` in the `dovetail` folder, then the same install script again. Your settings,
+To follow development on `main`, run `git pull` in the `dovetail` folder, then the same install script again. Your settings,
 scratch and API key are kept. On Windows, close Dovetail's windows first, since Windows won't
 replace or delete a running program. On macOS, the Keychain then asks once before handing over the
 saved API key: choose Always Allow.
@@ -116,13 +116,18 @@ dovetail --update     # replaces this app with the latest release, if there is a
 dovetail --help       # prints these, and --version the version
 ```
 
-`--update` downloads the latest [release](https://github.com/cavecomputing/dovetail/releases)'s
-build for your system (Linux and Windows on x86_64, and macOS) and puts it where the running app is,
-so it needs a folder you can write to: where only an administrator can write, such as `/usr/bin`, run it with `sudo`. A package
-manager's install (the Arch package) should be updated by the package manager instead. It runs the
-new app with `--version` first, so a download that can't start here is not installed. On Windows
+In Settings (`Ctrl+,`), choose **Check for updates** beside the running version. This asks
+GitHub for the latest stable [release](https://github.com/cavecomputing/dovetail/releases).
+Nothing downloads beyond release information until you choose **Install update**. You can close
+Settings and keep editing while it works. Reopen Settings to see the result. **Restart to finish**
+means you can close and reopen the app when you're ready. Open windows keep running their old version.
+
+`--update` checks and installs in one step. Both use the same build for your system (Linux and
+Windows on x86_64, and macOS) and run it with `--version` before replacing the app. The install
+folder must be writable. For package installs, use your package manager (see the Arch steps above).
+On Windows
 the old `dovetail.exe` is renamed `dovetail.exe.old` (a running program can't be deleted) and
-cleared by the next update, and the result shows in a message box, since the app has no console.
+cleared by the next update, and the command-line result shows in a message box, since the app has no console.
 
 **Scratch** is one continuous notepad that comes back exactly as you left it: text, cursor and
 scroll position. It is a plain `scratch.txt` in the data folder (on Linux,

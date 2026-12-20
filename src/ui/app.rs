@@ -30,13 +30,14 @@ use crate::core::text_file::{DiskStamp, changed_on_disk, read_text};
 use crate::core::text_model::{Change, TextModel};
 use crate::core::typing::is_code;
 use crate::core::untitled;
+use crate::core::update::{self, Check};
 use crate::ui::assistant_actions::{Assistant, AssistantAction, CardState};
 use crate::ui::editor::{Decision, EDITOR_ID, ORIGINAL_ID, Pane};
 use crate::ui::find_bar::{self, Find, FindAction};
 use crate::ui::palette::{self, Palette};
 use crate::ui::picker::{self, Picker, PickerAction};
 use crate::ui::remote_actions::off_thread;
-use crate::ui::settings_panel::{self, Connection, KeyField};
+use crate::ui::settings_panel::{self, Connection, KeyField, Update};
 use crate::ui::switcher::{self, Switcher};
 use crate::ui::text_editor::{Action, Cursor, Edit, Motion, PaintLook, PaintRun, Position};
 use crate::ui::theme::{self, Roles};
@@ -145,6 +146,7 @@ pub struct App {
     /// The Settings panel's API key field, and how its last connection test went.
     pub key_field: KeyField,
     pub connection: Option<Connection>,
+    pub update_status: Update,
 }
 
 /// A document waiting to be shown in the window's place.
@@ -271,6 +273,10 @@ pub enum Message {
     /// Reload's answer for a file on a host, for the document with this number.
     Reloaded(u64, Result<Fetched, String>),
     OpenSettings,
+    CheckUpdate,
+    CheckedUpdate(Result<Check, String>),
+    InstallUpdate,
+    InstalledUpdate(Result<(), String>),
     OpenScratch,
     OpenSwitcher,
     SwitcherQuery(String),
@@ -465,6 +471,7 @@ impl App {
             assistant: Assistant::default(),
             key_field: KeyField::default(),
             connection: None,
+            update_status: Update::Idle,
         };
         app.set_notice(opened.notice);
         // Only opening the file sends text that never reached its host, so say it waits.
@@ -854,6 +861,12 @@ impl App {
                 return Task::batch([focus, size]);
             }
             Message::CursorToMiddle(size) => return self.scroll_cursor_to_middle(size),
+            // Don't interrupt the replacement between moving the old app and installing the new one.
+            Message::CloseRequested if matches!(self.update_status, Update::Installing(_)) => {
+                self.set_notice(Some(
+                    "Update in progress. Wait for it to finish before closing".into(),
+                ));
+            }
             Message::CloseRequested => {
                 // The host didn't take the save the last close waited on: the text stays on
                 // this computer, and the window goes.
@@ -978,6 +991,37 @@ impl App {
                     return self.open_picker_in(&path);
                 }
                 return self.open_file(path);
+            }
+            Message::CheckUpdate => {
+                if !matches!(
+                    self.update_status,
+                    Update::Checking | Update::Installing(_) | Update::Installed(_)
+                ) {
+                    self.update_status = Update::Checking;
+                    return off_thread(update::check).map(Message::CheckedUpdate);
+                }
+            }
+            Message::CheckedUpdate(result) => {
+                self.update_status = match result {
+                    Ok(check) => Update::Checked(check),
+                    Err(error) => Update::Failed(error),
+                };
+            }
+            Message::InstallUpdate => {
+                if let Update::Checked(Check::Available(release)) = &self.update_status {
+                    let release = release.clone();
+                    self.update_status = Update::Installing(release.tag.clone());
+                    return off_thread(move || update::install(&release))
+                        .map(Message::InstalledUpdate);
+                }
+            }
+            Message::InstalledUpdate(result) => {
+                if let Update::Installing(tag) = &self.update_status {
+                    self.update_status = match result {
+                        Ok(()) => Update::Installed(tag.clone()),
+                        Err(error) => Update::Failed(error),
+                    };
+                }
             }
             Message::OpenSettings => {
                 self.close_panels();
@@ -1896,6 +1940,27 @@ mod tests {
         assert!(app.snapshot().waiting.is_empty());
         assert!(app.assistant.cards.is_empty());
         assert_eq!(app.pane.model.text(), "Stay cold.");
+    }
+
+    #[test]
+    fn installing_keeps_the_window_and_status_through_settings_changes() {
+        let (_dir, _paths, mut app, _) = scratch_window("keep me");
+        app.update_status = Update::Installing("v1.0.0".into());
+        for message in [
+            Message::CheckUpdate,
+            Message::InstallUpdate,
+            Message::CloseRequested,
+            Message::CloseMenu,
+        ] {
+            let _ = app.update(message);
+            assert!(matches!(app.update_status, Update::Installing(_)));
+            assert!(!app.closing);
+        }
+        let _ = app.update(Message::InstalledUpdate(Ok(())));
+        let _ = app.update(Message::OpenSettings);
+        assert!(matches!(app.update_status, Update::Installed(_)));
+        assert_eq!(app.pane.model.text(), "keep me");
+        assert!(!app.closing);
     }
 
     #[test]
