@@ -36,7 +36,8 @@ jobs:
     strategy:
       matrix:
         include:
-          - os: ubuntu-latest
+          # Keep the Linux binary usable on glibc 2.39. Ubuntu 26.04 linked it to 2.43.
+          - os: ubuntu-24.04
             platform: linux-x86_64
           # The app bundle, signed ad hoc like scripts/install-macos.sh makes it, not by an Apple
           # developer account, so Gatekeeper asks once before the first launch (docs/guide.md).
