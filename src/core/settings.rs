@@ -83,6 +83,7 @@ pub struct Settings {
     pub word_wrap: bool,
     /// Each line's number left of the text, like vim's `set number`.
     pub line_numbers: bool,
+    pub show_whitespace: bool,
     /// Colour XML tags and `{{macros}}`.
     pub colour_markup: bool,
     pub scratch_syntax: ScratchSyntax,
@@ -110,6 +111,7 @@ impl Default for Settings {
             tab_spaces: 4,
             word_wrap: true,
             line_numbers: false,
+            show_whitespace: false,
             colour_markup: true,
             scratch_syntax: ScratchSyntax::Markdown,
             autosave_delay_ms: 500,
@@ -280,6 +282,7 @@ mod tests {
         assert_eq!(settings.tab_spaces, 4);
         assert!(settings.word_wrap);
         assert!(!settings.line_numbers);
+        assert!(!settings.show_whitespace);
         assert!(settings.colour_markup);
         assert_eq!(settings.scratch_syntax, ScratchSyntax::Markdown);
         assert!(!settings.show_line_col);
@@ -310,6 +313,7 @@ mod tests {
             reading_mode: ReadingMode::FullWidth,
             tab_spaces: 2,
             line_numbers: true,
+            show_whitespace: true,
             scratch_syntax: ScratchSyntax::Plain,
             ..Settings::default()
         };

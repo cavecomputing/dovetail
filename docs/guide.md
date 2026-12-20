@@ -216,8 +216,12 @@ UTF-16 with a byte order mark) opens read-only, so you can read it: the status b
 not UTF-8", and bytes that aren't text show as �. Nothing is saved back, so the file is never
 touched; Save as writes a UTF-8 copy. A binary file (a program, an image) has nothing to read, so it
 isn't opened, and the status bar says "binary file, not text". A file keeps its line
-endings (Unix, Windows or old Mac style; a file that mixes them is saved with whichever it uses
-most) and any byte order mark, the invisible character some Windows programs put at the start.
+endings and any byte order mark, the invisible character some Windows programs put at the start.
+For mixed endings the editor matches lines to the original, using the most common ending for new lines.
+
+Turn on `show_whitespace` in Settings to see tabs as arrows and spaces as dots. Tabs and trailing
+spaces are orange. The status bar shows the file's line endings (LF, CRLF, CR or Mixed). These
+marks only appear on screen. They don't affect selection, copying or saving.
 
 Where things live:
 
@@ -538,7 +542,7 @@ Changes apply at once and are saved to `settings.toml`, whose path the status ba
 | Section | Settings, by key (default) |
 |---|---|
 | appearance | `theme`: dark (default), light or system. `font_size` (14). `reading_mode`: full width (default) or comfort, which caps lines at 80 characters (adjustable) |
-| editor | `tab_spaces`: Tab inserts 4 spaces (YAML files use their own step, 2 if new). `word_wrap` (on). `line_numbers` left of the text (off; Ctrl+Shift+L). `colour_markup`: colour for XML tags and `{{macros}}` (on). `scratch_syntax`: `markdown` or `plain`, the rules scratch follows (markdown). `show_line_col`: line and column in the status bar (off) |
+| editor | `tab_spaces`: Tab inserts 4 spaces (YAML files use their own step, 2 if new). `word_wrap` (on). `line_numbers` left of the text (off; Ctrl+Shift+L). `show_whitespace`: mark tabs and spaces and show file line endings (off). `colour_markup`: colour for XML tags and `{{macros}}` (on). `scratch_syntax`: `markdown` or `plain`, the rules scratch follows (markdown). `show_line_col`: line and column in the status bar (off) |
 | saving | `autosave_delay_ms`: pause in typing before an autosave (500) |
 | assistant | `base_url` (`https://api.openai.com/v1`). `model` (none: the pane asks for one). `request_format` (responses). `api_key` (none; kept in the system keyring when there is one, see above). Test connection |
 | window | `window_controls`, the minimise, maximise and close buttons: auto (default) hides them under a tiling window manager (Hyprland, Sway, i3, niri, river) and shows them elsewhere; or show, or hide. Not on macOS, which keeps its own |

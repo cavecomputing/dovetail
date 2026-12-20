@@ -6,27 +6,44 @@ use std::io::{self, ErrorKind};
 use std::path::Path;
 use std::time::SystemTime;
 
-use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 use crate::core::save::atomic_write;
 
 /// The line ending a file used, so saving writes it back the same way.
-#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub enum LineEnding {
     #[default]
     Lf,
     CrLf,
     /// A lone `\r`, as classic Mac OS wrote.
     Cr,
+    /// Only mixed files need the original bytes to match line breaks after edits.
+    Mixed(Arc<str>),
 }
 
 impl LineEnding {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Lf => "LF",
+            Self::CrLf => "CRLF",
+            Self::Cr => "CR",
+            Self::Mixed(_) => "Mixed",
+        }
+    }
+
     /// The most common ending in `text`; LF when there are no line breaks.
     pub fn detect(text: &str) -> LineEnding {
+        Self::ending(text, true)
+    }
+
+    fn ending(text: &str, keep_mixed: bool) -> LineEnding {
         let crlf = text.matches("\r\n").count();
         let lf = text.matches('\n').count() - crlf;
         let cr = text.matches('\r').count() - crlf;
-        if cr > lf && cr > crlf {
+        if keep_mixed && [cr, lf, crlf].iter().filter(|&&n| n > 0).count() > 1 {
+            LineEnding::Mixed(text.into())
+        } else if cr > lf && cr > crlf {
             LineEnding::Cr
         } else if crlf > lf {
             LineEnding::CrLf
@@ -36,13 +53,53 @@ impl LineEnding {
     }
 
     /// Converts editor text (always `\n`) to this ending for writing to disk.
-    pub fn apply(self, text: &str) -> String {
+    pub fn apply(&self, text: &str) -> String {
         match self {
             LineEnding::Lf => text.to_string(),
             LineEnding::CrLf => text.replace('\n', "\r\n"),
             LineEnding::Cr => text.replace('\n', "\r"),
+            LineEnding::Mixed(original) => mixed_endings(original, text),
         }
     }
+}
+
+/// Match unchanged lines and pair edited lines in order. New lines use the most common
+/// ending. Limit the comparison time for a large paste, as in the rewrite view.
+fn mixed_endings(original: &str, text: &str) -> String {
+    let before = newlines_only(original);
+    if before == text {
+        return original.to_owned();
+    }
+    let endings: Vec<_> = original
+        .match_indices(['\r', '\n'])
+        .filter_map(|(at, ch)| match ch {
+            "\r" if original[at..].starts_with("\r\n") => Some("\r\n"),
+            "\n" if original[..at].ends_with('\r') => None,
+            _ => Some(ch),
+        })
+        .collect();
+    let default = LineEnding::ending(original, false).apply("\n");
+    let diff = similar::TextDiff::configure()
+        .timeout(std::time::Duration::from_millis(50))
+        .diff_lines(&before, text);
+    let mut result = String::with_capacity(text.len());
+    let mut lines = text.split_inclusive('\n');
+    for op in diff.ops() {
+        let mut old = op.old_range();
+        for line in lines.by_ref().take(op.new_range().len()) {
+            if let Some(body) = line.strip_suffix('\n') {
+                result.push_str(body);
+                result.push_str(
+                    old.next()
+                        .and_then(|i| endings.get(i).copied())
+                        .unwrap_or(&default),
+                );
+            } else {
+                result.push_str(line);
+            }
+        }
+    }
+    result
 }
 
 /// A text document as the editor holds it: lines end in `\n`, with the original ending
@@ -242,9 +299,21 @@ mod tests {
         assert_eq!(LineEnding::detect("a\nb\n"), LineEnding::Lf);
         assert_eq!(LineEnding::detect("a\r\nb\r\n"), LineEnding::CrLf);
         assert_eq!(LineEnding::detect("no breaks"), LineEnding::Lf);
-        assert_eq!(LineEnding::detect("a\r\nb\nc\n"), LineEnding::Lf);
+        assert_eq!(LineEnding::detect("a\r\nb\nc\n").label(), "Mixed");
         assert_eq!(LineEnding::detect("a\rb\r"), LineEnding::Cr);
-        assert_eq!(LineEnding::detect("a\rb\r\nc\r\n"), LineEnding::CrLf);
+        assert_eq!(LineEnding::detect("a\rb\r\nc\r\n").label(), "Mixed");
+    }
+
+    #[test]
+    fn mixed_breaks_survive_edits_and_insertions() {
+        let original = "α\r\nb\nc\rd\nlast";
+        let file = decode(original.as_bytes().to_vec()).unwrap();
+        assert_eq!(file.line_ending.apply(&file.text), original);
+        assert_eq!(
+            file.line_ending.apply("α!\nb\nadded\nc\nd\nlast"),
+            "α!\r\nb\nadded\nc\rd\nlast"
+        );
+        assert_eq!(file.line_ending.apply("b\nc\nd\nlast"), "b\nc\rd\nlast");
     }
 
     #[test]

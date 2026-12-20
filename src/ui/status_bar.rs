@@ -120,6 +120,17 @@ pub fn view(app: &App, width: f32) -> Element<'_, Message> {
     if app.settings.show_line_col {
         used += 14.0 * letter;
     }
+    let ending = match &app.doc {
+        Doc::File { line_ending, .. } | Doc::Remote { line_ending, .. }
+            if app.settings.show_whitespace =>
+        {
+            Some(line_ending.label())
+        }
+        _ => None,
+    };
+    if let Some(label) = ending {
+        used += (label.len() + 3) as f32 * letter;
+    }
     // The path comes last. A long one loses the front of its folders, never the file's name; the
     // clip below is only the fallback for what the guess above gets wrong.
     let room = ((width - used) / letter).max(10.0) as usize;
@@ -133,6 +144,9 @@ pub fn view(app: &App, width: f32) -> Element<'_, Message> {
         hint(small(tokens), "about 4 bytes a token · UTF-8"),
     ]
     .align_y(iced::Center);
+    if let Some(label) = ending {
+        right = right.push(small(format!(" · {label}")));
+    }
     if app.settings.show_line_col {
         let position = app.pane.content.cursor().position;
         // iced's column counts bytes; count the characters before the cursor instead.

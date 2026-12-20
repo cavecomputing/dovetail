@@ -171,6 +171,12 @@ pub fn view(app: &App) -> Element<'_, Message> {
                 on_off(settings, settings.line_numbers, |s, on| s.line_numbers = on),
             ),
             setting_row(
+                "show_whitespace",
+                on_off(settings, settings.show_whitespace, |s, on| {
+                    s.show_whitespace = on
+                }),
+            ),
+            setting_row(
                 "colour_markup",
                 on_off(settings, settings.colour_markup, |s, on| {
                     s.colour_markup = on

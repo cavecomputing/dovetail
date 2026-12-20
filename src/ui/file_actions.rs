@@ -216,11 +216,11 @@ impl App {
                         false => Task::none(),
                     };
                 }
-                (*line_ending, *bom)
+                (line_ending.clone(), *bom)
             }
             Doc::Remote {
                 line_ending, bom, ..
-            } => (*line_ending, *bom),
+            } => (line_ending.clone(), *bom),
             Doc::Scratch => (LineEnding::default(), false),
         };
         let data_dir = &self.paths.data_dir;
@@ -232,9 +232,9 @@ impl App {
             && self.autosaver.pending()
             && self.original.is_none()
         {
-            let _ = save_text(current, text, line_ending, bom, self.disk_stamp);
+            let _ = save_text(current, text, line_ending.clone(), bom, self.disk_stamp);
         }
-        match save_as(data_dir, &self.doc, &path, text, line_ending, bom) {
+        match save_as(data_dir, &self.doc, &path, text, line_ending.clone(), bom) {
             Err(reason) => self.set_notice(Some(reason)),
             Ok((lock, stamp)) => {
                 self.set_notice(match self.doc {

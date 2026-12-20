@@ -87,7 +87,7 @@ impl App {
             line_ending, bom, ..
         } = &mut self.doc
         {
-            *line_ending = fetched.line_ending;
+            *line_ending = fetched.line_ending.clone();
             *bom = fetched.bom;
             remote_file::begin(&self.paths.data_dir, &fetched);
             self.set_notice(None);

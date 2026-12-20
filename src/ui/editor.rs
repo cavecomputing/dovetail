@@ -99,6 +99,7 @@ pub fn view<'a>(
         .line_height(LINE_HEIGHT)
         .padding(padding)
         .line_numbers(settings.line_numbers)
+        .show_whitespace(settings.show_whitespace)
         .caret(editable)
         .height(Fill)
         .style(move |theme, _status| style(theme, editable))

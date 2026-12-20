@@ -368,12 +368,12 @@ pub fn write_doc(
             path,
             line_ending,
             bom,
-        } => save_text(path, &text, *line_ending, *bom, disk_stamp),
+        } => save_text(path, &text, line_ending.clone(), *bom, disk_stamp),
         Doc::Remote {
             remote,
             line_ending,
             bom,
-        } => remote_file::keep_unsent(data_dir, remote, &text, *line_ending, *bom, history)
+        } => remote_file::keep_unsent(data_dir, remote, &text, line_ending.clone(), *bom, history)
             .map(|()| None),
     };
     result.map_err(|error| failure_reason(&error))

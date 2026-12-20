@@ -88,6 +88,7 @@ where
     paint: Vec<PaintRun>,
     // ours: draw each line's number left of the text.
     line_numbers: bool,
+    show_whitespace: bool,
     // ours: draw the caret (off for text that can't be edited).
     caret: bool,
     // ours: what a right click produces, given where in the window it landed.
@@ -145,6 +146,7 @@ where
             last_status: None,
             paint: Vec::new(),
             line_numbers: false,
+            show_whitespace: false,
             caret: true,
             on_right_click: None,
         }
@@ -263,6 +265,7 @@ where
             last_status: self.last_status,
             paint: self.paint,
             line_numbers: self.line_numbers,
+            show_whitespace: self.show_whitespace,
             caret: self.caret,
             on_right_click: self.on_right_click,
         }
@@ -278,6 +281,12 @@ where
     /// left padding must leave room for them: add `gutter_width` to it.
     pub fn line_numbers(mut self, on: bool) -> Self {
         self.line_numbers = on;
+        self
+    }
+
+    /// ours: mark spaces and tabs without changing the text or its layout.
+    pub fn show_whitespace(mut self, on: bool) -> Self {
+        self.show_whitespace = on;
         self
     }
 
@@ -1538,6 +1547,46 @@ where
                 style.value,
                 text_bounds,
             );
+        }
+
+        // ours: use the laid-out glyphs so wrapping, tabs, wide characters and sideways
+        // scrolling all put the marks where the original whitespace is.
+        if self.show_whitespace {
+            let roles = Roles::of(theme);
+            let size = self.text_size.unwrap_or_else(|| renderer.default_size());
+            renderer.with_layer(text_bounds, |renderer| {
+                for run in internal.editor.buffer().layout_runs() {
+                    let trailing = run.text.trim_end_matches([' ', '\t']).len();
+                    for glyph in run.glyphs {
+                        let x = text_bounds.x + glyph.x - scrolled.x;
+                        if x + glyph.w <= text_bounds.x || x >= text_bounds.x + text_bounds.width {
+                            continue;
+                        }
+                        let (mark, colour) = match run.text.as_bytes().get(glyph.start) {
+                            Some(b'\t') => ("→", roles.accent_warm),
+                            Some(b' ') if glyph.start >= trailing => ("·", roles.accent_warm),
+                            Some(b' ') => ("·", roles.fg_subtle),
+                            _ => continue,
+                        };
+                        renderer.fill_text(
+                            Text {
+                                content: mark.to_string(),
+                                bounds: Size::new(glyph.w, run.line_height),
+                                size,
+                                line_height: self.line_height,
+                                font,
+                                align_x: text::Alignment::Left,
+                                align_y: alignment::Vertical::Top,
+                                shaping: text::Shaping::Basic,
+                                wrapping: Wrapping::None,
+                            },
+                            Point::new(x, text_bounds.y + run.line_top),
+                            colour,
+                            text_bounds,
+                        );
+                    }
+                }
+            });
         }
 
         // ours: each visible line's number, on its first row only (a wrapped line's later rows
