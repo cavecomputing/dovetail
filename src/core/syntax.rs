@@ -11,9 +11,10 @@ use crate::core::shell::{is_shell_script, shell_problem};
 use crate::core::ssh::{is_ssh_config, ssh_problem};
 use crate::core::text_model::line_starts;
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub enum Syntax {
     /// Scratch, a .txt, or any other file.
+    #[default]
     Plain,
     Markdown,
     Json,

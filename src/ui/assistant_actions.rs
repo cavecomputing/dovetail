@@ -8,11 +8,10 @@ use iced::widget::{scrollable, text_editor};
 
 use crate::ai::agent::{Conversation, Next, test_connection};
 use crate::ai::client::{Item, Reply, StreamEvent};
-use crate::ai::context::{self, DocKind, Snapshot, Waiting};
+use crate::ai::context::{self, Snapshot, Waiting};
 use crate::ai::key::{api_key, set_api_key};
 use crate::ai::tools::Suggestion;
 use crate::core::opened::Doc;
-use crate::core::syntax::Syntax;
 use crate::ui::app::{App, Message};
 use crate::ui::editor::{self, Decision};
 use crate::ui::settings_panel::Connection;
@@ -304,16 +303,9 @@ impl App {
     /// What the assistant sees: the text, its selection and caret, the suggestions waiting in it,
     /// and the original while rewriting.
     pub fn snapshot(&self) -> Snapshot {
-        let doc = match &self.doc {
-            Doc::Scratch => DocKind::Scratch {
-                markdown: self.syntax() == Syntax::Markdown,
-            },
-            doc => DocKind::TextFile {
-                name: status_bar::title(doc),
-            },
-        };
         Snapshot {
-            doc,
+            file: (!matches!(self.doc, Doc::Scratch)).then(|| status_bar::title(&self.doc)),
+            syntax: self.syntax(),
             text: self.pane.model.text().to_string(),
             selection: self.pane.selection(),
             caret: self.pane.caret(),

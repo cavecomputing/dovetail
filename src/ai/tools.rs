@@ -494,7 +494,7 @@ fn propose_edit(snapshot: &Snapshot, arguments: &Value) -> (String, Edit) {
     };
     // In a file the editor checks (JSON, YAML, TOML, INI, a shell script) that is valid now, say
     // if the edit alone would break it. It still shows: another edit may complete it.
-    let syntax = snapshot.syntax();
+    let syntax = snapshot.syntax;
     let mut edited = text.clone();
     edited.replace_range(range, replace_part);
     let broken = match syntax.problem(text) {
@@ -543,8 +543,8 @@ fn withdraw_edit(snapshot: &Snapshot, arguments: &Value) -> (String, Edit) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ai::context::Waiting;
     use crate::ai::context::tests::scratch;
-    use crate::ai::context::{DocKind, Waiting};
 
     fn call(name: &str, arguments: Value) -> ToolCall {
         ToolCall {
@@ -895,9 +895,8 @@ mod tests {
     #[test]
     fn propose_edit_says_when_an_edit_would_break_a_checked_file() {
         let json = Snapshot {
-            doc: DocKind::TextFile {
-                name: "data.json".to_string(),
-            },
+            file: Some("data.json".to_string()),
+            syntax: crate::core::syntax::Syntax::Json,
             ..scratch("{\"a\": 1, \"b\": 2}")
         };
         let edit = |find: &str, replace: &str| {

@@ -1921,6 +1921,19 @@ mod tests {
     }
 
     #[test]
+    fn the_assistant_is_told_an_ssh_config_is_one() {
+        // Only the folder says so, which the file's name alone leaves out.
+        let (dir, _paths, mut app, _notes) = scratch_window("");
+        let config = dir.path().join(".ssh/config");
+        std::fs::create_dir(dir.path().join(".ssh")).unwrap();
+        std::fs::write(&config, "Host web1\n").unwrap();
+        let _ = app.update(Message::OpenPath(config));
+        let snapshot = app.snapshot();
+        assert_eq!(snapshot.file.as_deref(), Some("config"));
+        assert_eq!(snapshot.syntax, Syntax::SshConfig);
+    }
+
+    #[test]
     fn a_revised_suggestion_replaces_the_waiting_one_and_its_card() {
         let (_dir, _paths, mut app, _notes) = scratch_window("Stay cold.");
         let suggestion = |at: usize, find: &str, replace: &str| crate::ai::tools::Suggestion {

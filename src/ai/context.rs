@@ -6,7 +6,6 @@
 //! goes with the newest question.
 
 use std::ops::Range;
-use std::path::Path;
 
 use serde_json::Value;
 
@@ -25,7 +24,10 @@ const NOTE_SELECTION_MAX: usize = 2_000;
 /// never waits on the editor.
 #[derive(Debug, Clone, Default)]
 pub struct Snapshot {
-    pub doc: DocKind,
+    /// The file's name, or `None` for scratch.
+    pub file: Option<String>,
+    /// The kind of text open, as the editor colours and checks it.
+    pub syntax: Syntax,
     /// The document's text.
     pub text: String,
     /// The selected bytes of `text`, if any.
@@ -60,34 +62,6 @@ pub struct Waiting {
     pub id: u64,
     pub range: Range<usize>,
     pub replace: String,
-}
-
-impl Snapshot {
-    /// The kind of text open, as the editor colours and checks it.
-    pub fn syntax(&self) -> Syntax {
-        match &self.doc {
-            DocKind::Scratch { markdown: false } => Syntax::Plain,
-            DocKind::Scratch { markdown: true } => Syntax::Markdown,
-            DocKind::TextFile { name } => Syntax::of(Path::new(name), &self.text),
-        }
-    }
-}
-
-#[derive(Debug, Clone)]
-pub enum DocKind {
-    /// Scratch, written in Markdown when Settings says so.
-    Scratch {
-        markdown: bool,
-    },
-    TextFile {
-        name: String,
-    },
-}
-
-impl Default for DocKind {
-    fn default() -> DocKind {
-        DocKind::Scratch { markdown: false }
-    }
 }
 
 /// The standing instructions: what the app is, the suggest-only rule, how to use the tools, and
@@ -140,15 +114,13 @@ pub fn open_text(snapshot: &Snapshot) -> String {
 
 /// One paragraph on the open document, without anything that changes as the user types.
 fn summary(snapshot: &Snapshot) -> String {
-    match &snapshot.doc {
-        DocKind::Scratch { markdown: false } => {
-            "the scratch space, a quick notepad that isn't a named file.".to_string()
-        }
-        DocKind::Scratch { markdown: true } => {
+    match &snapshot.file {
+        None if snapshot.syntax == Syntax::Markdown => {
             "the scratch space, a quick Markdown notepad that isn't a named file.".to_string()
         }
-        DocKind::TextFile { name } => {
-            let kind = match snapshot.syntax() {
+        None => "the scratch space, a quick notepad that isn't a named file.".to_string(),
+        Some(name) => {
+            let kind = match snapshot.syntax {
                 Syntax::Plain => "plain text file",
                 Syntax::Markdown => "Markdown file",
                 Syntax::Json => "JSON file",
@@ -275,7 +247,7 @@ pub(crate) mod tests {
         };
         assert_eq!(before, instructions(&typed));
         let markdown = Snapshot {
-            doc: DocKind::Scratch { markdown: true },
+            syntax: Syntax::Markdown,
             ..scratch("a")
         };
         assert!(
@@ -283,16 +255,13 @@ pub(crate) mod tests {
         );
 
         let file = Snapshot {
-            doc: DocKind::TextFile {
-                name: "notes.txt".to_string(),
-            },
+            file: Some("notes.txt".to_string()),
             ..scratch("")
         };
         assert!(instructions(&file).ends_with("the plain text file \"notes.txt\"."));
         let script = Snapshot {
-            doc: DocKind::TextFile {
-                name: "deploy".to_string(),
-            },
+            file: Some("deploy".to_string()),
+            syntax: Syntax::Shell,
             ..scratch("#!/bin/bash\necho hi\n")
         };
         assert!(instructions(&script).ends_with("the shell script \"deploy\"."));
