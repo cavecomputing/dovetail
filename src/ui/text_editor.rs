@@ -2060,8 +2060,13 @@ mod tests {
     }
 
     /// `text` in an editor of ten rows of 13 pixels and `width` across, laid out as the widget
-    /// does, with a closure that lays it out again.
+    /// does, with a closure that lays it out again. It loads the app's font as the app does, or a
+    /// letter's width would be up to the fonts each OS has.
     fn laid_out(text: &str, width: f32, wrapping: Wrapping) -> (Content, impl Fn(&mut Content)) {
+        graphics::text::font_system()
+            .write()
+            .expect("no test panics while it loads a font")
+            .load_font(crate::ui::theme::FONT_REGULAR.into());
         let lay_out = move |content: &mut Content| {
             let internal = content.0.get_mut();
             internal.editor.update(
