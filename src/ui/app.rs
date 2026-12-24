@@ -2774,6 +2774,28 @@ mod tests {
     }
 
     #[test]
+    fn a_search_that_stops_matching_puts_the_caret_back() {
+        let (_dir, _paths, mut app, _scratch) = scratch_window("");
+        type_in(&mut app, "a quick fox runs");
+        app.pane.put_caret(2);
+        let _ = app.update(Message::Find(FindAction::Open));
+        let search = |app: &mut App, query: &str| {
+            let _ = app.update(Message::Find(FindAction::Query(query.to_string())));
+            (app.pane.selection(), app.pane.caret())
+        };
+        assert_eq!(search(&mut app, "fox"), (Some(8..11), 11));
+        assert_eq!(
+            search(&mut app, "foxg"),
+            (None, 2),
+            "no letter is left selected"
+        );
+        assert_eq!(search(&mut app, "fox"), (Some(8..11), 11));
+        // What the user selected since is theirs, and stays.
+        app.pane.select(2..7);
+        assert_eq!(search(&mut app, "zz"), (Some(2..7), 7));
+    }
+
+    #[test]
     fn f3_steps_through_the_matches_with_the_find_bar_closed() {
         let (_dir, _paths, mut app, _scratch) = scratch_window("");
         type_in(&mut app, "ab ab ab");

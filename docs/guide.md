@@ -265,7 +265,7 @@ Shortcuts are written with Ctrl; on macOS use ⌘ (the app's menu and hints show
 | Ctrl+R | Rewrite: edit a copy beside the original (see [Rewriting](#rewriting)); again to pause it |
 | Ctrl+Shift+R | Reset the rewrite's copy to the file as last saved |
 | Ctrl+W | Close the window, once the latest save is written |
-| Ctrl+F | Find (text selected on one line becomes the search). Case is ignored unless you switch on Match case (the Aa button); the button next to it finds whole words only. In the find box, Enter and Shift+Enter step through the matches; Esc closes, leaving the match selected. A match out of view goes to the middle of the window. |
+| Ctrl+F | Find (text selected on one line becomes the search). Case is ignored unless you switch on Match case (the Aa button); the button next to it finds whole words only. In the find box, Enter and Shift+Enter step through the matches; Esc closes, leaving the match selected. A match out of view goes to the middle of the window. When what you type stops matching, the cursor goes back to where it was before the search |
 | F3 and Shift+F3 | Select the next or previous match of the last search, with the find bar open or closed (⌘G and ⇧⌘G on macOS); with nothing searched yet, open the find bar |
 | Ctrl+Shift+F | Find and replace: the find bar with a Replace box under it (Tab moves between the two). In the Replace box, Enter replaces the selected match and goes to the next one, and Ctrl+Enter replaces them all, as one Ctrl+Z |
 | Ctrl+G | Go to line: type a line number and the text jumps there as you type; Enter goes back to the text with the caret at the start of that line, Esc closes the box. On macOS it's ⌃G, since ⌘G is the next find match |

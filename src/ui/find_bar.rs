@@ -40,6 +40,9 @@ pub struct Find {
     pub matches: Vec<Range<usize>>,
     /// The selected match, an index into `matches`.
     pub current: Option<usize>,
+    /// Where the caret was before the search selected a match, a byte offset: it goes back there
+    /// when the query stops matching.
+    before: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -77,6 +80,9 @@ impl App {
         match action {
             FindAction::Open | FindAction::OpenReplace => {
                 self.menu_open = false;
+                if !self.find.open || !self.on_match() {
+                    self.find.before = self.pane.caret();
+                }
                 if let Some(range) = self.pane.selection() {
                     let selected = &self.pane.model.text()[range];
                     if !selected.contains('\n') {
@@ -102,8 +108,7 @@ impl App {
                     FindAction::MatchCase => self.find.match_case = !self.find.match_case,
                     _ => self.find.whole_word = !self.find.whole_word,
                 }
-                self.find_again(self.match_from());
-                self.select_match();
+                self.search();
                 // Clicking the switch took the keyboard from the find box; give it back.
                 return iced::widget::operation::focus(FIND_ID);
             }
@@ -141,6 +146,7 @@ impl App {
                 };
                 // The search starts again after the new text, at the next match.
                 self.after_edit(edited);
+                self.find.before = self.pane.caret();
                 self.select_match();
             }
             FindAction::ReplaceAll => {
@@ -162,9 +168,7 @@ impl App {
             }
             FindAction::Query(query) => {
                 self.find.query = query;
-                // Typing on keeps the match it is on, if it still matches.
-                self.find_again(self.match_from());
-                self.select_match();
+                self.search();
             }
             FindAction::Step(step) => {
                 let count = self.find.matches.len() as isize;
@@ -222,6 +226,30 @@ impl App {
                     .unwrap_or(0),
             ),
         };
+    }
+
+    /// Searches again for a query that changed. Typing on keeps the match it is on, if it still
+    /// matches. With no match left, the caret goes back to where it was before the search: the
+    /// last match stayed selected otherwise, and the next letter typed in the text replaced it.
+    fn search(&mut self) {
+        let on_match = self.on_match();
+        if !on_match {
+            self.find.before = self.pane.caret();
+        }
+        self.find_again(self.match_from());
+        if self.find.current.is_none() && on_match {
+            let text = self.pane.model.text();
+            let before = text.floor_char_boundary(self.find.before);
+            self.pane.put_caret(before);
+            self.pane.content.center_caret();
+        }
+        self.select_match();
+    }
+
+    /// Whether what is selected is the match the search is on, not something selected since.
+    fn on_match(&self) -> bool {
+        let current = self.find.current.map(|at| &self.find.matches[at]);
+        current.is_some() && self.pane.selection().as_ref() == current
     }
 
     /// Where a search starts: the selection (often the match it is on) or the caret.
