@@ -11,13 +11,15 @@ directories = "6.0.0"
 iced = { version = "=0.14.0", features = ["tokio", "advanced", "tiny-skia", "wgpu"] }
 iced_widget = "=0.14.2"
 keyring = "4"
-# `blocking` is for `--update`, which runs before any window or async runtime exists.
+# `blocking` is for updating, which runs before any window exists or on a thread of its own.
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "blocking"] }
 rfd = { version = "0.17", default-features = false, features = ["xdg-portal"] }
 # Checks YAML files as they are typed, giving the line and column of the first problem.
 saphyr-parser = "0.2.2"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
+# Checks an update's download against GitHub's checksum (already in the Linux build, under keyring).
+sha2 = "0.11"
 # The split review's live diff: lines, then words, then letters, with a deadline so a pathological
 # pair of texts can't run away.
 similar = "3.2.0"

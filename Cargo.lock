@@ -897,6 +897,7 @@ dependencies = [
  "saphyr-parser",
  "serde",
  "serde_json",
+ "sha2",
  "signal-hook",
  "similar",
  "smithay-clipboard",

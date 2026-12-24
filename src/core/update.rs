@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
+use sha2::{Digest, Sha256};
+
 use crate::brand;
 use crate::core::{lock, paths::Paths};
 
@@ -25,6 +27,8 @@ pub struct Release {
     pub tag: String,
     name: String,
     url: String,
+    /// `sha256:` and the build's checksum, which GitHub works out as a build is uploaded.
+    digest: String,
 }
 
 pub fn run() -> Result<String, String> {
@@ -128,10 +132,14 @@ fn offer(release: &serde_json::Value, target: &Path) -> Result<Check, String> {
         .as_str()
         .filter(|url| url.starts_with("https://"))
         .ok_or("the release had no secure download link. Try again later")?;
+    let digest = asset["digest"]
+        .as_str()
+        .ok_or("GitHub gave no checksum for the build. Try again later")?;
     Ok(Check::Available(Release {
         tag: tag.into(),
         name,
         url: url.into(),
+        digest: digest.into(),
     }))
 }
 
@@ -159,14 +167,7 @@ pub fn install(release: &Release) -> Result<(), String> {
             target.display()
         )
     })?;
-    let result = download_and_swap(
-        &client,
-        &release.url,
-        &release.name,
-        &work,
-        &target,
-        &release.tag,
-    );
+    let result = download_and_swap(&client, release, &work, &target);
     let _ = std::fs::remove_dir_all(&work);
     result
 }
@@ -221,22 +222,41 @@ fn work_folder_beside(target: &Path) -> PathBuf {
     target.with_file_name(folder)
 }
 
-/// Downloads the archive into `work`, unpacks it, checks that the new program runs and is the
-/// version asked for, then swaps it in for `target`.
+/// Whether `bytes` are what `digest` (`sha256:` and 64 hex digits) was worked out from.
+fn matches_digest(bytes: &[u8], digest: &str) -> bool {
+    let sum: String = Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    digest == format!("sha256:{sum}")
+}
+
+/// Downloads the archive into `work`, checks it against GitHub's checksum, unpacks it, checks
+/// that the new program runs and is the version asked for, then swaps it in for `target`.
 fn download_and_swap(
     client: &reqwest::blocking::Client,
-    url: &str,
-    name: &str,
+    release: &Release,
     work: &Path,
     target: &Path,
-    tag: &str,
 ) -> Result<(), String> {
+    let Release {
+        tag,
+        name,
+        url,
+        digest,
+    } = release;
     let bytes = client
         .get(url)
         .send()
         .and_then(|answer| answer.error_for_status())
         .and_then(|answer| answer.bytes())
         .map_err(|error| format!("couldn't download {name}: {error}"))?;
+    // Before anything in it is unpacked or run.
+    if !matches_digest(&bytes, digest) {
+        return Err(format!(
+            "{name} didn't arrive as GitHub has it, so it was not installed. Try again"
+        ));
+    }
     let archive = work.join(name);
     std::fs::write(&archive, &bytes).map_err(|error| error.to_string())?;
 
@@ -340,6 +360,8 @@ mod tests {
         if let Some(suffix) = archive_suffix() {
             let name = format!("{}-99.1.0{suffix}", brand::BIN_NAME);
             release["assets"] = serde_json::json!([{"name": name, "browser_download_url":"https://example.org/file"}]);
+            assert!(offer(&release, path).is_err(), "no checksum");
+            release["assets"][0]["digest"] = "sha256:00".into();
             assert!(matches!(offer(&release, path), Ok(Check::Available(_))));
             assert!(
                 matches!(offer(&release, Path::new("/usr/bin/editor")), Ok(Check::Manual(reason)) if reason.contains("package manager"))
@@ -348,6 +370,14 @@ mod tests {
         release["prerelease"] = true.into();
         assert!(offer(&release, path).is_err());
         assert!(offer(&serde_json::json!({"tag_name": "v99.1.0-beta"}), path).is_err());
+    }
+
+    #[test]
+    fn a_download_must_match_its_checksum() {
+        // The standard's own example (FIPS 180-2, "abc").
+        let digest = "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        assert!(matches_digest(b"abc", digest));
+        assert!(!matches_digest(b"abd", digest));
     }
 
     #[test]
