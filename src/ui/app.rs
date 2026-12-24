@@ -96,6 +96,9 @@ pub struct App {
     /// What scrolling by whole screen pixels, and zooming by whole sizes, left over.
     scroll_rest: Vector,
     zoom_rest: f32,
+    /// The line Ctrl+C or Ctrl+X last took whole, with its line break: pasting it puts it above
+    /// the caret's line.
+    copied_line: Option<String>,
     /// Whether the view opens at a saved top line, rather than around the cursor.
     scroll_restored: bool,
     /// Why the text must not be edited (open in another window, or it can't be saved); `None`
@@ -232,12 +235,14 @@ pub enum Message {
     /// The wheel, a touchpad or the scroll bar, over the text or over a rewrite's original.
     Scroll(Scroll),
     OriginalScroll(Scroll),
+    /// Ctrl+C in a rewrite's original.
+    OriginalClip,
     /// How many of the screen's pixels make one of ours, when the window opens or that changes.
     Rescaled(f32),
     /// What the draft changes from the original, compared off the UI thread; the number says
     /// which comparison it answers.
     Changed(u64, Changes),
-    /// Ctrl+X or Ctrl+C while reviewing: copy the selected text, without the suggestions, and
+    /// Ctrl+X or Ctrl+C: copy the selected text, or the caret's line with nothing selected, and
     /// delete it for Ctrl+X (`cut`).
     Clip {
         cut: bool,
@@ -480,6 +485,7 @@ impl App {
             scale: 1.0,
             scroll_rest: Vector::ZERO,
             zoom_rest: 0.0,
+            copied_line: None,
             scroll_restored: opened.scroll_line.is_some(),
             read_only_reason: opened.read_only_reason,
             syntax_problem: None,
@@ -643,19 +649,40 @@ impl App {
                 let edited = self.pane.type_in_code(typed, self.typing_syntax());
                 self.after_edit(edited);
             }
+            // A line copied whole goes in above the caret's line, not into the middle of it.
+            Message::Edit(Action::Edit(Edit::Paste(text)))
+                if self.copied_line.as_ref() == Some(&*text) && self.pane.one_caret() =>
+            {
+                let edited = self.pane.paste_line(&text);
+                self.after_edit(edited);
+            }
             Message::Edit(action) => {
                 let edited = self.pane.perform(action);
                 self.after_edit(edited);
             }
-            // The widget's text has the suggestions in it, so the clipboard gets the text from
-            // the model instead.
+            // With nothing selected, the caret's line. An empty one is cut without replacing what
+            // is on the clipboard. The text comes from the model, as the widget's has the
+            // suggestions in it.
             Message::Clip { cut } => {
-                if let Some(text) = self.pane.copied() {
-                    let delete = match cut {
-                        true => self.update(Message::Edit(Action::Edit(Edit::Delete))),
-                        false => Task::none(),
-                    };
-                    return Task::batch([delete, iced::clipboard::write(text)]);
+                let selected = self.pane.copied();
+                self.copied_line = match selected {
+                    None if !self.pane.caret_line().is_empty() => {
+                        Some(format!("{}\n", self.pane.caret_line()))
+                    }
+                    _ => None,
+                };
+                let delete = match (cut, &selected) {
+                    (true, Some(_)) => self.update(Message::Edit(Action::Edit(Edit::Delete))),
+                    (true, None) => self.update(Message::DeleteLines),
+                    (false, _) => Task::none(),
+                };
+                let copied = selected.or(self.copied_line.clone());
+                let write = copied.map_or(Task::none(), iced::clipboard::write);
+                return Task::batch([delete, write]);
+            }
+            Message::OriginalClip => {
+                if let Some(text) = self.original.as_ref().and_then(Pane::copied) {
+                    return iced::clipboard::write(text);
                 }
             }
             // The editing keys `editor::key_binding` binds. A read-only window takes none of them.
@@ -1673,6 +1700,7 @@ impl App {
         .map(|message| match message {
             Message::Edit(action) => Message::Original(action),
             Message::Scroll(scroll) => Message::OriginalScroll(scroll),
+            Message::Clip { .. } => Message::OriginalClip,
             // The menu is for the draft: a right click on the original does nothing.
             Message::ContextMenu(_) => Message::Original(Action::Scroll { lines: 0 }),
             other => other,
@@ -2793,6 +2821,30 @@ mod tests {
         // What the user selected since is theirs, and stays.
         app.pane.select(2..7);
         assert_eq!(search(&mut app, "zz"), (Some(2..7), 7));
+    }
+
+    #[test]
+    fn copy_and_cut_with_nothing_selected_take_the_line() {
+        let (_dir, _paths, mut app, _scratch) = scratch_window("");
+        type_in(&mut app, "one\ntwo\nthree");
+        let paste = |app: &mut App, text: &str| {
+            let paste = Edit::Paste(Arc::new(text.to_string()));
+            let _ = app.update(Message::Edit(Action::Edit(paste)));
+        };
+        app.pane.put_caret(5);
+        let _ = app.update(Message::Clip { cut: true });
+        assert_eq!(app.pane.model.text(), "one\nthree");
+        // Pasted from the middle of a line, it goes in above it.
+        app.pane.put_caret(6);
+        paste(&mut app, "two\n");
+        assert_eq!(app.pane.model.text(), "one\ntwo\nthree");
+        assert_eq!(app.pane.caret(), 10, "still after the h");
+        // Copying some text makes the same words an ordinary paste.
+        app.pane.select(0..3);
+        let _ = app.update(Message::Clip { cut: false });
+        app.pane.put_caret(1);
+        paste(&mut app, "two\n");
+        assert_eq!(app.pane.model.text(), "otwo\nne\ntwo\nthree");
     }
 
     #[test]

@@ -290,7 +290,7 @@ Shortcuts are written with Ctrl; on macOS use ⌘ (the app's menu and hints show
 | Ctrl+/ | In a shell script or a YAML, TOML, INI or SSH config file, comment out the line, or every selected line, with `# ` at their shared indent. When they are all comments already, it takes the `#` off instead |
 | Ctrl+Z | Undo (also in the ☰ menu) |
 | Ctrl+Shift+Z or Ctrl+Y | Redo (also in the ☰ menu) |
-| Ctrl+A, C, X, V | Select all, copy, cut, paste |
+| Ctrl+A, C, X, V | Select all, copy, cut, paste. With nothing selected, Ctrl+C and Ctrl+X take the whole line, and Ctrl+V then puts it in above the line the cursor is on |
 | Mouse wheel, touchpad | Scroll; a touchpad moves the text as far as your fingers. With word wrap off, Shift and the wheel (or a sideways swipe) scrolls sideways along long lines. At the end of the text the view scrolls on until the last line is halfway up the window, so the end of a long text needn't be typed on the window's bottom edge; lines typed there keep that height |
 | Mouse drag | Select text; from a double click by whole words, from a triple click by whole lines. Held past the top or bottom of the editor, the view scrolls (faster the further out) and the selection keeps growing |
 | Shift+click | Select from the caret, or from where the selection began, to the click |

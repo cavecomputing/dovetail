@@ -167,9 +167,9 @@ fn style(theme: &Theme, editable: bool) -> text_editor::Style {
 /// Ctrl+B and Ctrl+I toggle bold and italic markers (`App::update` drops them outside Markdown),
 /// Ctrl+Z undoes, Ctrl+Shift+Z and Ctrl+Y redo, and the app's own Ctrl shortcuts are left for the
 /// app. A pane that isn't `editable` keeps only iced's own keys (moving, selecting, copying).
-/// While `reviewing`, Ctrl+Enter and Ctrl+Backspace are left to the app (they accept and reject),
-/// and Ctrl+C and Ctrl+X go through `Message::Clip`, since the widget's text has the suggestions
-/// in it.
+/// While `reviewing`, Ctrl+Enter and Ctrl+Backspace are left to the app (they accept and reject).
+/// Ctrl+C and Ctrl+X go through `Message::Clip`: with nothing selected they take the caret's line,
+/// and while reviewing the widget's text has the suggestions in it.
 fn key_binding(press: KeyPress, editable: bool, reviewing: bool) -> Option<Binding<Message>> {
     // A custom binding is used even when the editor isn't focused, so check first.
     if !matches!(press.status, Status::Focused { .. }) {
@@ -213,9 +213,8 @@ fn key_binding(press: KeyPress, editable: bool, reviewing: bool) -> Option<Bindi
             false => Binding::Move(motion),
         });
     }
-    if reviewing
-        && let Some(clip @ (Binding::<Message>::Cut | Binding::Copy)) =
-            Binding::from_key_press(press.clone())
+    if let Some(clip @ (Binding::<Message>::Cut | Binding::Copy)) =
+        Binding::from_key_press(press.clone())
     {
         let cut = matches!(clip, Binding::Cut);
         return Some(Binding::Custom(Message::Clip { cut }));
@@ -816,8 +815,33 @@ impl Pane {
         (a != b).then(|| a.min(b)..a.max(b))
     }
 
-    /// The selected text, for Ctrl+C and Ctrl+X while reviewing: the model's text, never the
-    /// suggestions shown in it.
+    /// Whether typing goes in at one caret, with nothing selected here or by Ctrl+D elsewhere.
+    pub fn one_caret(&self) -> bool {
+        self.others.is_empty() && self.selection().is_none()
+    }
+
+    /// The caret's line, for Ctrl+C and Ctrl+X with nothing selected.
+    pub fn caret_line(&self) -> &str {
+        let (text, caret) = (self.model.text(), self.caret());
+        let start = text[..caret].rfind('\n').map_or(0, |newline| newline + 1);
+        text[start..].split('\n').next().unwrap_or_default()
+    }
+
+    /// Puts `line`, a line copied whole with its line break, in above the caret's line. The caret
+    /// stays where it is in its text. Returns whether the text changed, or why it can't.
+    pub fn paste_line(&mut self, line: &str) -> Result<bool, String> {
+        let caret = self.caret();
+        let start = self.model.text()[..caret]
+            .rfind('\n')
+            .map_or(0, |newline| newline + 1);
+        let above = start..start;
+        let pasted = self.replace_all(std::slice::from_ref(&above), line)?;
+        self.put_caret(caret + line.len());
+        Ok(pasted)
+    }
+
+    /// The selected text, for Ctrl+C and Ctrl+X: the model's text, never the suggestions shown
+    /// in it.
     pub fn copied(&self) -> Option<String> {
         self.selection()
             .map(|range| self.model.text()[range].to_string())
@@ -1666,11 +1690,12 @@ mod tests {
             status: Status::Focused { is_hovered: false },
         };
         let binding = |reviewing| key_binding(ctrl_c.clone(), true, reviewing);
-        assert!(matches!(binding(false), Some(Binding::Copy)));
-        assert!(matches!(
-            binding(true),
-            Some(Binding::Custom(Message::Clip { cut: false }))
-        ));
+        for reviewing in [false, true] {
+            assert!(matches!(
+                binding(reviewing),
+                Some(Binding::Custom(Message::Clip { cut: false }))
+            ));
+        }
         // `Clip` copies the model's text under the selection, without the added text.
         let (mut pane, _, _) = reviewing_pane();
         pane.content.move_to(Cursor {
