@@ -14,6 +14,7 @@ use crate::ai::tools::Suggestion;
 use crate::core::opened::Doc;
 use crate::ui::app::{App, Message};
 use crate::ui::editor::{self, Decision};
+use crate::ui::remote_actions::off_thread;
 use crate::ui::settings_panel::Connection;
 use crate::ui::status_bar;
 
@@ -221,13 +222,14 @@ impl App {
             AssistantAction::TestConnection => {
                 self.connection = Some(Connection::Testing);
                 let settings = self.settings.clone();
-                return Task::perform(
-                    async move {
-                        let key = api_key(&settings)?;
-                        test_connection(&settings, key.as_deref()).await
-                    },
-                    |result| Message::Assistant(AssistantAction::Tested(result)),
-                );
+                let key_settings = settings.clone();
+                return off_thread(move || api_key(&key_settings)).then(move |key| {
+                    let settings = settings.clone();
+                    Task::perform(
+                        async move { test_connection(&settings, key?.as_deref()).await },
+                        |result| Message::Assistant(AssistantAction::Tested(result)),
+                    )
+                });
             }
             AssistantAction::Tested(result) => {
                 self.connection = Some(match result {
@@ -265,9 +267,8 @@ impl App {
         self.assistant.question += 1;
         let question = self.assistant.question;
         let settings = self.settings.clone();
-        let key = Task::perform(async move { api_key(&settings) }, move |key| {
-            Message::Assistant(AssistantAction::KeyRead(question, key))
-        });
+        let key = off_thread(move || api_key(&settings))
+            .map(move |key| Message::Assistant(AssistantAction::KeyRead(question, key)));
         Task::batch([key, self.follow()])
     }
 
@@ -381,9 +382,8 @@ impl App {
     /// Reads the saved key off the UI thread, for the Settings panel.
     pub fn load_key(&self) -> Task<Message> {
         let settings = self.settings.clone();
-        Task::perform(async move { api_key(&settings) }, |key| {
-            Message::Assistant(AssistantAction::KeyLoaded(key))
-        })
+        off_thread(move || api_key(&settings))
+            .map(|key| Message::Assistant(AssistantAction::KeyLoaded(key)))
     }
 
     /// Saves the key field off the UI thread: to the keyring, or settings.toml without one.
@@ -391,9 +391,9 @@ impl App {
         self.key_field.saving = true;
         let key = self.key_field.text.clone();
         let mut settings = self.settings.clone();
-        Task::perform(
-            async move { set_api_key(&key, &mut settings).map(|()| (key, settings.api_key_fallback)) },
-            |saved| Message::Assistant(AssistantAction::KeySaved(saved)),
-        )
+        off_thread(move || {
+            set_api_key(&key, &mut settings).map(|()| (key, settings.api_key_fallback))
+        })
+        .map(|saved| Message::Assistant(AssistantAction::KeySaved(saved)))
     }
 }

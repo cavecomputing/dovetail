@@ -16,7 +16,8 @@ use crate::ui::app::{App, Message, Opening};
 use crate::ui::editor;
 
 /// Runs `work` on a thread of its own and brings back what it returns. iced's own threads are
-/// for quick work; a host that doesn't answer would hold one for as long as ssh waits.
+/// for quick work; a host that doesn't answer would hold one for as long as ssh waits, and a
+/// locked keyring until its password is typed.
 pub fn off_thread<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, String> + Send + 'static,
 ) -> Task<Result<T, String>> {
