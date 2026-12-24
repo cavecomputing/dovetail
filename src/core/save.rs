@@ -57,8 +57,10 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
         renamed?;
         // Flush the folder entry too, so the rename itself survives a power cut. (Windows can't
         // open a folder as a file, so there the file system flushes the rename in its own time.)
+        // The new text is in place by now, so this failing is no failed save: some network file
+        // systems can't flush a folder, and one may be writable without being readable.
         #[cfg(unix)]
-        File::open(&dir)?.sync_all()?;
+        let _ = File::open(&dir).and_then(|dir| dir.sync_all());
         Ok(())
     })();
     if result.is_err() {
@@ -393,6 +395,20 @@ mod tests {
             assert!(check_writable(&path).is_err());
         }
         fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    }
+
+    // Fails without the fix only when not run as root, which may read any folder.
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_that_cannot_be_flushed_is_no_failed_save() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("notes.txt");
+        // Files can be made and replaced in it, but the folder itself can't be opened.
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o300)).unwrap();
+        atomic_write(&path, b"saved").unwrap();
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"saved");
     }
 
     #[cfg(windows)]
