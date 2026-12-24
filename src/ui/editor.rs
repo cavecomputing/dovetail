@@ -2443,13 +2443,13 @@ mod tests {
         click(&mut pane, 0, 2, Action::SelectLine);
         assert_eq!(pane.toggle_marker(ITALIC), Ok(true));
         assert_eq!(pane.content.text(), "_one line_\ntwo");
-        // Grown by Shift+→ (or a drag) after the double click, it still reaches whole words.
+        // Shift+→ grows it from the word's end, a letter at a time.
         let mut pane = Pane::new("one two three");
         click(&mut pane, 0, 5, Action::SelectWord);
         for _ in 0..4 {
             pane.perform(Action::Select(Motion::Right)).unwrap();
         }
-        assert_eq!(pane.copied().as_deref(), Some("two three"));
+        assert_eq!(pane.copied().as_deref(), Some("two thr"));
         // A click ends it.
         pane.perform(Action::Move(Motion::Left)).unwrap();
         assert_eq!(pane.selection(), None);

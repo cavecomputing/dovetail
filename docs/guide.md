@@ -292,7 +292,7 @@ Shortcuts are written with Ctrl; on macOS use ⌘ (the app's menu and hints show
 | Ctrl+Shift+Z or Ctrl+Y | Redo (also in the ☰ menu) |
 | Ctrl+A, C, X, V | Select all, copy, cut, paste |
 | Mouse wheel, touchpad | Scroll; a touchpad moves the text as far as your fingers. With word wrap off, Shift and the wheel (or a sideways swipe) scrolls sideways along long lines. At the end of the text the view scrolls on until the last line is halfway up the window, so the end of a long text needn't be typed on the window's bottom edge; lines typed there keep that height |
-| Mouse drag | Select text. Held past the top or bottom of the editor, the view scrolls (faster the further out) and the selection keeps growing |
+| Mouse drag | Select text; from a double click by whole words, from a triple click by whole lines. Held past the top or bottom of the editor, the view scrolls (faster the further out) and the selection keeps growing |
 | Shift+click | Select from the caret, or from where the selection began, to the click |
 | Middle click | On Linux, paste the text last selected with the mouse, in this window or another app, where you click |
 | Ctrl+Enter and Ctrl+Backspace | Accept or reject the assistant's suggestion the cursor is on, or else the first one; with Shift, all of them. While suggestions wait these keys do only this |

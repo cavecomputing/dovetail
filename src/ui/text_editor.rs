@@ -12,8 +12,9 @@
 //! - `Content::scroll_line` reports the top line and `Content::scroll_to_line` restores it;
 //!   `Content::scroll_rows` says where the view sits, for the scroll bar.
 //! - `Content::move_to` with no selection drops the one the editor had (upstream keeps it).
-//! - `Content::cursor` reports a double or triple click's selection as the whole words or lines
-//!   shown selected (upstream reports only the points clicked and dragged to).
+//! - A double or triple click selects just the word or line clicked, and a drag from it grows the
+//!   selection by whole words or lines (upstream could take the word next to it too, and ignored
+//!   the drag).
 //! - The wheel and touchpad go to `TextEditor::on_scroll` as they are, and `Content::scroll_by`
 //!   scrolls by pixels, sideways too (upstream scrolls whole lines, and never sideways).
 //! - Home, Ctrl+Home and the like bring the caret back into view also when it is already there,
@@ -401,14 +402,23 @@ where
     // text starts at line 0: the widget's highlighter outlives the text it was reading, and would
     // otherwise carry on from where it stopped in the old one.
     changed_from: Option<usize>,
-    // ours: what a double or triple click selected, whole words or whole lines, kept while a drag
-    // or Shift+arrow grows it. iced's `cursor()` reports such a selection as only the points
-    // clicked and dragged to, so `Content::cursor` widens it to what is shown selected.
-    whole: Option<Whole>,
+    // ours: the word or line a double or triple click selected, kept while a drag grows the
+    // selection from it by whole words or lines.
+    clicked: Option<Clicked>,
     // ours: a key moved the caret to where it already was, so the next layout brings it into view.
     reveal: bool,
     // ours: the next layout puts the caret mid-view if it is out of view.
     center: bool,
+    // ours: the next layout leaves the view where it is, although the caret moved.
+    hold_view: bool,
+}
+
+/// ours: what a double click (a word) or a triple click (a line) selected, from `start` to `end`.
+#[derive(Debug, Clone, Copy)]
+struct Clicked {
+    whole: Whole,
+    start: Position,
+    end: Position,
 }
 
 /// ours: the unit a double click (words) or a triple click (lines) selects in.
@@ -416,6 +426,33 @@ where
 enum Whole {
     Words,
     Lines,
+}
+
+impl Whole {
+    /// The word or line at `at`, in `line`, that line's text.
+    fn around(self, line: &str, at: Position) -> (Position, Position) {
+        let range = match self {
+            Whole::Words => word_around(line, at.column),
+            Whole::Lines => 0..line.len(),
+        };
+        let on_line = |column| Position { column, ..at };
+        (on_line(range.start), on_line(range.end))
+    }
+}
+
+/// ours: the word byte `at` of `line` is in or touches, the one it starts if it is between two.
+/// With no word there, the run of spaces or the sign it is at.
+fn word_around(line: &str, at: usize) -> ops::Range<usize> {
+    let touching: Vec<_> = line
+        .split_word_bound_indices()
+        .map(|(start, piece)| start..start + piece.len())
+        .filter(|piece| piece.start <= at && at <= piece.end)
+        .collect();
+    let is_word = |piece: &&ops::Range<usize>| {
+        line[(*piece).clone()].contains(|c: char| c.is_alphanumeric() || c == '_')
+    };
+    let word = touching.iter().rev().find(is_word);
+    word.or(touching.last()).cloned().unwrap_or(at..at)
 }
 
 // ours: creating one sets iced's font (see `with_text`).
@@ -465,9 +502,10 @@ where
             scroll_to: None,
             past_end: 0.0,
             changed_from: Some(0),
-            whole: None,
+            clicked: None,
             reveal: false,
             center: false,
+            hold_view: false,
         }))
     }
 }
@@ -486,56 +524,12 @@ where
             internal.editor.perform(Action::Move(Motion::Left));
         }
         internal.editor.move_to(cursor);
-        internal.whole = None;
+        internal.clicked = None;
     }
 
     /// Returns the current cursor position of the [`Content`].
     pub fn cursor(&self) -> Cursor {
-        let internal = self.0.borrow();
-        let cursor = internal.editor.cursor();
-        // ours: a word or line selection reaches out to the whole words or lines, as cosmic-text
-        // finds them for drawing and copying it (`Editor::selection_bounds`).
-        let (Some(whole), Some(anchor)) = (internal.whole, cursor.selection) else {
-            return cursor;
-        };
-        let key = |at: Position| (at.line, at.column);
-        let backwards = key(cursor.position) < key(anchor);
-        let (mut start, mut end) = match backwards {
-            true => (cursor.position, anchor),
-            false => (anchor, cursor.position),
-        };
-        let text_of = |index| {
-            internal
-                .editor
-                .line(index)
-                .map_or(String::new(), |line| line.text.into_owned())
-        };
-        let end_text = text_of(end.line);
-        match whole {
-            Whole::Lines => (start.column, end.column) = (0, end_text.len()),
-            Whole::Words => {
-                start.column = text_of(start.line)
-                    .unicode_word_indices()
-                    .map(|(at, _)| at)
-                    .rfind(|&at| at < start.column)
-                    .unwrap_or(0);
-                end.column = end_text
-                    .unicode_word_indices()
-                    .map(|(at, word)| at + word.len())
-                    .find(|&at| at > end.column)
-                    .unwrap_or(end_text.len());
-            }
-        }
-        match backwards {
-            true => Cursor {
-                position: start,
-                selection: Some(end),
-            },
-            false => Cursor {
-                position: end,
-                selection: Some(start),
-            },
-        }
+        self.0.borrow().editor.cursor()
     }
 
     /// Returns the amount of lines of the [`Content`].
@@ -613,21 +607,57 @@ where
         }
         let internal = self.0.get_mut();
 
+        // ours: a double or triple click selects the word or line, and a drag from it grows the
+        // selection to the whole words or lines it reaches. A line's end can be far off to the
+        // side or below, so selecting lines leaves the view alone.
+        let whole = match action {
+            Action::SelectWord => Some(Whole::Words),
+            Action::SelectLine => Some(Whole::Lines),
+            _ => None,
+        };
+        let line_text = |editor: &R::Editor, line| {
+            let line = editor.line(line);
+            line.map_or(String::new(), |line| line.text.into_owned())
+        };
+        if let Some(whole) = whole {
+            let at = internal.editor.cursor().position;
+            let (start, end) = whole.around(&line_text(&internal.editor, at.line), at);
+            internal.editor.move_to(Cursor {
+                position: end,
+                selection: (start != end).then_some(start),
+            });
+            internal.clicked = Some(Clicked { whole, start, end });
+            internal.hold_view = whole == Whole::Lines;
+            return;
+        }
+        if let (Action::Drag(_), Some(clicked)) = (&action, internal.clicked) {
+            internal.editor.perform(action);
+            let at = internal.editor.cursor().position;
+            let line = line_text(&internal.editor, at.line);
+            let (start, end) = clicked.whole.around(&line, at);
+            let key = |at: Position| (at.line, at.column);
+            let (position, anchor) = match key(start) < key(clicked.start) {
+                true => (start, clicked.end),
+                false if key(end) > key(clicked.end) => (end, clicked.start),
+                false => (clicked.end, clicked.start),
+            };
+            if position != anchor {
+                internal.editor.move_to(Cursor {
+                    position,
+                    selection: Some(anchor),
+                });
+            }
+            internal.hold_view = clicked.whole == Whole::Lines;
+            return;
+        }
+        internal.clicked = None;
+
         // ours: the first line an edit changes is the top of the selection, or the line the
         // caret lands on (Backspace at a line's start joins it to the one above).
         let before = internal.editor.cursor();
         let edit = action.is_edit();
-        // ours: a drag or Shift+arrow keeps a word or line selection's unit; any other
-        // action ends it, and so does the selection going.
-        let whole = match action {
-            Action::SelectWord => Some(Whole::Words),
-            Action::SelectLine => Some(Whole::Lines),
-            Action::Drag(_) | Action::Select(_) => internal.whole,
-            _ => None,
-        };
         let motion = matches!(action, Action::Move(_) | Action::Select(_));
         internal.editor.perform(action);
-        internal.whole = whole.filter(|_| internal.editor.cursor().selection.is_some());
         let caret = internal.editor.cursor().position;
         internal.reveal |= motion && caret == before.position;
         if edit {
@@ -1108,7 +1138,13 @@ where
         // (`reveal`) brings the caret into view too.
         let center = std::mem::take(&mut internal.center);
         let reveal = std::mem::take(&mut internal.reveal) || center;
+        let held =
+            std::mem::take(&mut internal.hold_view).then(|| internal.editor.buffer().scroll());
         lay_out(&mut internal.editor, internal.past_end);
+        if let Some(scroll) = held {
+            internal.editor.set_scroll(scroll);
+            lay_out(&mut internal.editor, internal.past_end);
+        }
         // ours: the room past the end of the text closes by as much as the text now runs on
         // below the view (lines added above the end, the caret gone up the text, a smaller
         // window), and all the way when the end is far off.
@@ -1120,7 +1156,7 @@ where
             }
         }
         let past_end = internal.past_end;
-        if (caret_was_in_view || reveal) && !caret_in_view(&internal.editor) {
+        if (caret_was_in_view || reveal) && held.is_none() && !caret_in_view(&internal.editor) {
             let caret = internal.editor.cursor().position;
             let away = Position {
                 column: caret.column + 1,
@@ -1248,7 +1284,7 @@ where
         // and extends the selection to the line now at that edge, even when the pointer is still.
         if let Event::Window(window::Event::RedrawRequested(now)) = event {
             match (state.drag_click, state.edge_drag) {
-                (Some(mouse::click::Kind::Single), Some((past, point))) => {
+                (Some(_), Some((past, point))) => {
                     let lines = state.partial_scroll + edge_scroll_lines(past);
                     state.partial_scroll = lines.fract();
                     if lines as i32 != 0 {
@@ -1864,7 +1900,7 @@ impl<Message> Update<Message> {
                     ))
                 }
                 mouse::Event::CursorMoved { .. } => match state.drag_click {
-                    Some(mouse::click::Kind::Single) => {
+                    Some(_) => {
                         // ours: also when the pointer has left the editor, for edge scrolling.
                         let cursor_position = cursor.position()?
                             - Vector::new(bounds.x + padding.left, bounds.y + padding.top);
@@ -2061,6 +2097,44 @@ mod tests {
         let (mut content, _) = laid_out(&text, 100.0, Wrapping::WordOrGlyph);
         content.scroll_by(Vector::new(30.0, 0.0));
         assert_eq!(scroll(&content).horizontal, 0.0);
+    }
+
+    #[test]
+    fn a_double_click_selects_the_word_it_touches_and_no_other() {
+        let word = |at| &"say (the quick) fox"[word_around("say (the quick) fox", at)];
+        assert_eq!(word(9), "quick", "at its first letter");
+        assert_eq!(word(11), "quick");
+        assert_eq!(word(14), "quick", "at its last letter");
+        assert_eq!(word(5), "the");
+        assert_eq!(&"a   b"[word_around("a   b", 2)], "   ", "spaces");
+        assert_eq!(&"it's"[word_around("it's", 1)], "it's");
+        assert_eq!(word_around("", 0), 0..0);
+    }
+
+    #[test]
+    fn a_drag_from_a_double_or_triple_click_selects_whole_words_or_lines() {
+        let text = "one two three\nfour five six\nseven";
+        let (mut content, _) = laid_out(text, 200.0, Wrapping::None);
+        // A row is 13 high and a letter 6 wide.
+        let at = |line: f32, column: f32| Point::new(column * 6.0, line * 13.0 + 6.0);
+        let mut drag = |click: Action, to: Point| {
+            content.perform(Action::Click(at(0.0, 5.0)));
+            content.perform(click);
+            content.perform(Action::Drag(to));
+            content.selection()
+        };
+        let three = drag(Action::SelectWord, at(0.0, 9.0));
+        assert_eq!(three.as_deref(), Some("two three"));
+        let back = drag(Action::SelectWord, at(0.0, 1.0));
+        assert_eq!(
+            back.as_deref(),
+            Some("one two"),
+            "the word clicked stays in"
+        );
+        let still = drag(Action::SelectWord, at(0.0, 6.0));
+        assert_eq!(still.as_deref(), Some("two"));
+        let lines = drag(Action::SelectLine, at(1.0, 2.0));
+        assert_eq!(lines.as_deref(), Some("one two three\nfour five six"));
     }
 
     /// A Markdown text in an editor `rows` rows high and 200 wide, laid out, with the highlighter
