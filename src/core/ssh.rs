@@ -89,8 +89,8 @@ fn word(line: &str, at: usize, end: usize) -> Option<(Range<usize>, usize)> {
     Some((start..stop, stop))
 }
 
-/// Every keyword OpenSSH's ssh_config and sshd_config know (as of OpenSSH 9.9, plus the GSSAPI
-/// key exchange ones Debian and Red Hat patch in), in the man pages' casing. One list for both
+/// Every keyword OpenSSH's ssh_config and sshd_config know (as of OpenSSH 10.6, plus the GSSAPI
+/// key exchange ones Debian and Red Hat patch in and macOS's `UseKeychain`), in the man pages' casing. One list for both
 /// files: ssh accepts them in any case, and a client option in sshd_config is rare enough that
 /// telling the two apart isn't worth a second list. `ssh` refuses to run at all on a keyword it
 /// doesn't know, so a typo here is worth a word.
@@ -98,6 +98,7 @@ pub const KEYWORDS: &[&str] = &[
     "AcceptEnv",
     "AddKeysToAgent",
     "AddressFamily",
+    "AgentSocketPath",
     "AllowAgentForwarding",
     "AllowGroups",
     "AllowStreamLocalForwarding",
@@ -205,6 +206,7 @@ pub const KEYWORDS: &[&str] = &[
     "NoHostAuthenticationForLocalhost",
     "NumberOfPasswordPrompts",
     "ObscureKeystrokeTiming",
+    "PAMServiceName",
     "PasswordAuthentication",
     "PermitEmptyPasswords",
     "PermitListen",
@@ -234,6 +236,7 @@ pub const KEYWORDS: &[&str] = &[
     "PubkeyAcceptedKeyTypes",
     "PubkeyAuthentication",
     "PubkeyAuthOptions",
+    "RDomain",
     "RefuseConnection",
     "RekeyLimit",
     "RemoteCommand",
@@ -248,6 +251,8 @@ pub const KEYWORDS: &[&str] = &[
     "ServerAliveInterval",
     "SessionType",
     "SetEnv",
+    "SshdAuthPath",
+    "SshdSessionPath",
     "StdinNull",
     "StreamLocalBindMask",
     "StreamLocalBindUnlink",
@@ -263,12 +268,14 @@ pub const KEYWORDS: &[&str] = &[
     "UnusedConnectionTimeout",
     "UpdateHostKeys",
     "UseDNS",
+    "UseKeychain",
     "UsePAM",
     "User",
     "UserKnownHostsFile",
     "VerifyHostKeyDNS",
     "VersionAddendum",
     "VisualHostKey",
+    "WarnWeakCrypto",
     "X11DisplayOffset",
     "X11Forwarding",
     "X11UseLocalhost",
