@@ -24,7 +24,7 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
 
     let result = (|| {
         {
-            let mut file = File::create(&temp)?;
+            let mut file = create_temp(&temp)?;
             // Before writing, so a private file's text is never readable in the temp file.
             if let Ok(old) = fs::metadata(&path) {
                 // Linux and macOS: the temp file is the user's, in their main group. It is
@@ -87,8 +87,15 @@ pub fn check_writable(path: &Path) -> io::Result<()> {
     {
         return Err(error);
     }
-    File::create(&temp)?;
+    create_temp(&temp)?;
     fs::remove_file(&temp)
+}
+
+/// Makes the temp file at `temp`, always a new one: anything there by that name is a crashed
+/// save's, or in a folder others can write to, a link someone put there for us to write through.
+fn create_temp(temp: &Path) -> io::Result<File> {
+    let _ = fs::remove_file(temp);
+    File::create_new(temp)
 }
 
 /// The file a save really replaces (a symlink resolved to its target), its folder, and the temp
@@ -395,6 +402,18 @@ mod tests {
             assert!(check_writable(&path).is_err());
         }
         fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_in_the_temp_files_place_is_not_written_through() {
+        let dir = tempfile::tempdir().unwrap();
+        let (other, temp) = (dir.path().join("other.txt"), dir.path().join("temp"));
+        fs::write(&other, b"theirs").unwrap();
+        std::os::unix::fs::symlink(&other, &temp).unwrap();
+        create_temp(&temp).unwrap().write_all(b"ours").unwrap();
+        assert_eq!(fs::read(&other).unwrap(), b"theirs");
+        assert_eq!(fs::read(&temp).unwrap(), b"ours");
     }
 
     // Fails without the fix only when not run as root, which may read any folder.
