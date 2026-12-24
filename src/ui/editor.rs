@@ -26,7 +26,7 @@ use crate::core::syntax::{Syntax, toggle_comments};
 use crate::core::text_file::newlines_only;
 use crate::core::text_model::{Change, TextModel, offset, position, positions, selected_lines};
 use crate::core::typing::{enter, in_empty_pair, typed};
-use crate::ui::app::Message;
+use crate::ui::app::{Message, Scroll};
 use crate::ui::highlighter::{
     Colouring, DIMMED, Highlight, MarkupHighlighter, dimmed_format, highlight_format,
 };
@@ -103,6 +103,7 @@ pub fn view<'a>(
         .height(Fill)
         .style(move |theme, _status| style(theme, editable))
         .on_action(Message::Edit)
+        .on_scroll(|delta| Message::Scroll(Scroll::Wheel(delta)))
         .on_right_click(Message::ContextMenu)
         .paint(paint)
         .highlight_with::<MarkupHighlighter>(
@@ -124,9 +125,11 @@ pub fn view<'a>(
     // The scroll bar sits at the right edge, over the editor's right padding (or beside a
     // comfort-width column), left of any resize edge, and shows only when the text is taller
     // than the view.
-    let bar = scroll_bar(pane.content.scroll_rows(), |lines| {
-        Message::Edit(Action::Scroll { lines })
-    });
+    let bar = scroll_bar(
+        pane.content.scroll_rows(),
+        |rows| Message::Scroll(Scroll::Rows(rows)),
+        |delta| Message::Scroll(Scroll::Wheel(delta)),
+    );
     stack![
         container(column).width(Fill).height(Fill),
         container(bar)

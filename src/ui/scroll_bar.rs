@@ -1,6 +1,6 @@
 //! The editor's scroll bar: the same rail and handle as Settings' scrollable, beside a text the
 //! editor scrolls itself (`Content::scroll_rows`). Dragging the handle, or pressing the rail,
-//! scrolls the editor by whole rows. The bar is drawn `WIDTH` wide but can be grabbed `GRAB` wide.
+//! scrolls the editor. The bar is drawn `WIDTH` wide but can be grabbed `GRAB` wide.
 
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::widget::{self, Widget};
@@ -18,14 +18,24 @@ const GRAB: f32 = 16.0;
 /// The shortest the handle gets, so a long text still leaves something to grab.
 const MIN_HANDLE: f32 = 24.0;
 
-/// A scroll bar for a view at `rows`; `on_scroll` gets how many rows to scroll by.
+/// A scroll bar for a view at `rows`; `on_scroll` gets how many rows to scroll by, and `on_wheel`
+/// the wheel or touchpad over the bar.
 pub struct ScrollBar<Message> {
     rows: ScrollRows,
-    on_scroll: fn(i32) -> Message,
+    on_scroll: fn(f32) -> Message,
+    on_wheel: fn(mouse::ScrollDelta) -> Message,
 }
 
-pub fn scroll_bar<Message>(rows: ScrollRows, on_scroll: fn(i32) -> Message) -> ScrollBar<Message> {
-    ScrollBar { rows, on_scroll }
+pub fn scroll_bar<Message>(
+    rows: ScrollRows,
+    on_scroll: fn(f32) -> Message,
+    on_wheel: fn(mouse::ScrollDelta) -> Message,
+) -> ScrollBar<Message> {
+    ScrollBar {
+        rows,
+        on_scroll,
+        on_wheel,
+    }
 }
 
 /// Where the handle was grabbed, down from its top, while it is dragged.
@@ -48,11 +58,11 @@ impl<Message> ScrollBar<Message> {
     }
 
     /// The rows to scroll by so the handle's top goes to `y`.
-    fn scroll_to(&self, rail: Rectangle, handle: Rectangle, y: f32) -> i32 {
+    fn scroll_to(&self, rail: Rectangle, handle: Rectangle, y: f32) -> f32 {
         let ScrollRows { top, shown, total } = self.rows;
         let travel = (rail.height - handle.height).max(1.0);
         let fraction = ((y - rail.y) / travel).clamp(0.0, 1.0);
-        (fraction * (total - shown) - top).round() as i32
+        fraction * (total - shown) - top
     }
 }
 
@@ -108,8 +118,8 @@ impl<Message, Renderer: renderer::Renderer> Widget<Message, Theme, Renderer>
                     false => handle.height / 2.0,
                 };
                 grab.0 = Some(offset);
-                let rows = self.scroll_to(rail, handle, point.y - offset);
-                if rows != 0 {
+                if !handle.contains(point) {
+                    let rows = self.scroll_to(rail, handle, point.y - offset);
                     shell.publish((self.on_scroll)(rows));
                 }
                 shell.capture_event();
@@ -117,11 +127,13 @@ impl<Message, Renderer: renderer::Renderer> Widget<Message, Theme, Renderer>
             Event::Mouse(mouse::Event::CursorMoved { position }) => {
                 if let Some(offset) = grab.0 {
                     let rows = self.scroll_to(rail, handle, position.y - offset);
-                    if rows != 0 {
-                        shell.publish((self.on_scroll)(rows));
-                    }
+                    shell.publish((self.on_scroll)(rows));
                     shell.capture_event();
                 }
+            }
+            Event::Mouse(mouse::Event::WheelScrolled { delta }) if cursor.is_over(rail) => {
+                shell.publish((self.on_wheel)(*delta));
+                shell.capture_event();
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if grab.0.is_some() => {
                 grab.0 = None;
@@ -217,8 +229,8 @@ impl<'a, Message: 'a, Renderer: renderer::Renderer + 'a> From<ScrollBar<Message>
 mod tests {
     use super::*;
 
-    fn bar(top: f32, shown: f32, total: f32) -> ScrollBar<i32> {
-        scroll_bar(ScrollRows { top, shown, total }, |rows| rows)
+    fn bar(top: f32, shown: f32, total: f32) -> ScrollBar<f32> {
+        scroll_bar(ScrollRows { top, shown, total }, |rows| rows, |_| 0.0)
     }
 
     const RAIL: Rectangle = Rectangle {
@@ -249,9 +261,9 @@ mod tests {
         let at_top = bar(0.0, 20.0, 100.0);
         let handle = at_top.handle(RAIL).unwrap();
         // Halfway down its travel is halfway through the rows that can scroll by.
-        assert_eq!(at_top.scroll_to(RAIL, handle, 100.0 + 160.0), 40);
-        assert_eq!(at_top.scroll_to(RAIL, handle, 9_999.0), 80);
+        assert_eq!(at_top.scroll_to(RAIL, handle, 100.0 + 160.0), 40.0);
+        assert_eq!(at_top.scroll_to(RAIL, handle, 9_999.0), 80.0);
         let at_end = bar(80.0, 20.0, 100.0);
-        assert_eq!(at_end.scroll_to(RAIL, handle, 0.0), -80);
+        assert_eq!(at_end.scroll_to(RAIL, handle, 0.0), -80.0);
     }
 }

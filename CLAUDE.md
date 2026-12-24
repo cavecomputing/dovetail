@@ -245,7 +245,8 @@ vendor/smithay-clipboard/  the Wayland clipboard iced uses, patched to hear drop
                          its README says what changed and how to update it
 vendor/iced_graphics/    iced's text drawing layer, patched so the editor colours every line in view
                          on every draw (iced coloured each line once, and a line it missed stayed
-                         wrong); its README says what changed and how to update it
+                         wrong) and the editor can scroll by pixels and sideways; its README says
+                         what changed and how to update it
 scripts/                 per-OS installers: install.sh (Linux: binary, icon, .desktop file),
                          install-macos.sh (an app bundle in ~/Applications), install-windows.ps1
                          (Start Menu and Open with entries)

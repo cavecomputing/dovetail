@@ -37,6 +37,16 @@ impl Editor {
         buffer_from_editor(&self.internal().editor)
     }
 
+    /// ours: puts the view at `scroll`, so it can move by pixels and sideways; the next `update`
+    /// keeps it inside the text.
+    pub fn set_scroll(&mut self, scroll: cosmic_text::Scroll) {
+        self.with_internal_mut(|internal| {
+            internal
+                .editor
+                .with_buffer_mut(|buffer| buffer.set_scroll(scroll));
+        });
+    }
+
     /// Creates a [`Weak`] reference to the [`Editor`].
     ///
     /// This is useful to avoid cloning the [`Editor`] when
@@ -44,10 +54,19 @@ impl Editor {
     /// when creating a rendering tree.
     pub fn downgrade(&self) -> Weak {
         let editor = self.internal();
+        // ours: the renderers go by these bounds, which must hold everything the text covers. The
+        // text scrolled off to the left counts, or a long line scrolled more than its editor's
+        // width vanished. So does the row cut off at the bottom: tiny-skia clips the text only
+        // when its bounds reach out of the clip, and otherwise left bits of rows in the padding.
+        let buffer = self.buffer();
+        let hidden = Size::new(
+            buffer.scroll().horizontal,
+            buffer.metrics().line_height,
+        );
 
         Weak {
             raw: Arc::downgrade(editor),
-            bounds: editor.bounds,
+            bounds: editor.bounds + hidden,
         }
     }
 

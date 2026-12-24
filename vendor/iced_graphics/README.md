@@ -19,7 +19,14 @@ The change, marked `ours:`, is the body of `highlight` in `src/text/editor.rs`: 
 is coloured on every draw. The lines in view are the ones cosmic-text will draw (its
 `layout_runs`), the highlighter is told to start again at the top of the view, and the editor is
 only touched when a colour actually differs, so a draw that changes nothing costs no repaint.
+
+A second change, also marked `ours:`, adds `Editor::set_scroll`. iced scrolls its editor by whole
+lines and never sideways; with it the app scrolls by pixels, as a touchpad asks for.
+
+A third, in `Editor::downgrade`: the bounds the renderers go by take in the text scrolled off to
+the left, so a long line scrolled further than the editor is wide doesn't vanish, and the row cut
+off at the bottom, so tiny-skia clips it instead of leaving bits of rows in the padding.
 Everything else is as released.
 
 To update: copy the new release's `src/`, `fonts/` and `Cargo.toml` here and carry over the
-`ours:` change. The tests in the app's `src/ui/text_editor.rs` fail without it.
+`ours:` changes. The tests in the app's `src/ui/text_editor.rs` fail without it.

@@ -265,7 +265,7 @@ Shortcuts are written with Ctrl; on macOS use ⌘ (the app's menu and hints show
 | Ctrl+R | Rewrite: edit a copy beside the original (see [Rewriting](#rewriting)); again to pause it |
 | Ctrl+Shift+R | Reset the rewrite's copy to the file as last saved |
 | Ctrl+W | Close the window, once the latest save is written |
-| Ctrl+F | Find (text selected on one line becomes the search). Case is ignored unless you switch on Match case (the Aa button); the button next to it finds whole words only. In the find box, Enter and Shift+Enter step through the matches; Esc closes, leaving the match selected |
+| Ctrl+F | Find (text selected on one line becomes the search). Case is ignored unless you switch on Match case (the Aa button); the button next to it finds whole words only. In the find box, Enter and Shift+Enter step through the matches; Esc closes, leaving the match selected. |
 | F3 and Shift+F3 | Select the next or previous match of the last search, with the find bar open or closed (⌘G and ⇧⌘G on macOS); with nothing searched yet, open the find bar |
 | Ctrl+Shift+F | Find and replace: the find bar with a Replace box under it (Tab moves between the two). In the Replace box, Enter replaces the selected match and goes to the next one, and Ctrl+Enter replaces them all, as one Ctrl+Z |
 | Ctrl+G | Go to line: type a line number and the text jumps there as you type; Enter goes back to the text with the caret at the start of that line, Esc closes the box. On macOS it's ⌃G, since ⌘G is the next find match |
@@ -291,7 +291,7 @@ Shortcuts are written with Ctrl; on macOS use ⌘ (the app's menu and hints show
 | Ctrl+Z | Undo (also in the ☰ menu) |
 | Ctrl+Shift+Z or Ctrl+Y | Redo (also in the ☰ menu) |
 | Ctrl+A, C, X, V | Select all, copy, cut, paste |
-| Mouse wheel | Scroll. At the end of the text the view scrolls on until the last line is halfway up the window, so the end of a long text needn't be typed on the window's bottom edge; lines typed there keep that height |
+| Mouse wheel, touchpad | Scroll; a touchpad moves the text as far as your fingers. With word wrap off, Shift and the wheel (or a sideways swipe) scrolls sideways along long lines. At the end of the text the view scrolls on until the last line is halfway up the window, so the end of a long text needn't be typed on the window's bottom edge; lines typed there keep that height |
 | Mouse drag | Select text. Held past the top or bottom of the editor, the view scrolls (faster the further out) and the selection keeps growing |
 | Shift+click | Select from the caret, or from where the selection began, to the click |
 | Middle click | On Linux, paste the text last selected with the mouse, in this window or another app, where you click |

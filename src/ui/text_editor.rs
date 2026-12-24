@@ -14,6 +14,8 @@
 //! - `Content::move_to` with no selection drops the one the editor had (upstream keeps it).
 //! - `Content::cursor` reports a double or triple click's selection as the whole words or lines
 //!   shown selected (upstream reports only the points clicked and dragged to).
+//! - The wheel and touchpad go to `TextEditor::on_scroll` as they are, and `Content::scroll_by`
+//!   scrolls by pixels, sideways too (upstream scrolls whole lines, and never sideways).
 //! - Paint: `TextEditor::paint` draws runs under the glyphs: find matches, and in review mode the
 //!   text suggested edits take out and put in.
 //! - Line numbers: with `TextEditor::line_numbers` on, each line's number is drawn in the left
@@ -91,6 +93,8 @@ where
     show_whitespace: bool,
     // ours: draw the caret (off for text that can't be edited).
     caret: bool,
+    // ours: what the wheel or touchpad produces.
+    on_scroll: Option<fn(mouse::ScrollDelta) -> Message>,
     // ours: what a right click produces, given where in the window it landed.
     on_right_click: Option<Box<dyn Fn(Point) -> Message + 'a>>,
 }
@@ -148,6 +152,7 @@ where
             line_numbers: false,
             show_whitespace: false,
             caret: true,
+            on_scroll: None,
             on_right_click: None,
         }
     }
@@ -267,6 +272,7 @@ where
             line_numbers: self.line_numbers,
             show_whitespace: self.show_whitespace,
             caret: self.caret,
+            on_scroll: self.on_scroll,
             on_right_click: self.on_right_click,
         }
     }
@@ -294,6 +300,12 @@ where
     /// edited, so nothing suggests typing there.
     pub fn caret(mut self, shown: bool) -> Self {
         self.caret = shown;
+        self
+    }
+
+    /// ours: the message the wheel or touchpad makes over the text; without one they do nothing.
+    pub fn on_scroll(mut self, on_scroll: fn(mouse::ScrollDelta) -> Message) -> Self {
+        self.on_scroll = Some(on_scroll);
         self
     }
 
@@ -585,35 +597,50 @@ where
 {
     /// Performs an [`Action`] on the [`Content`].
     pub fn perform(&mut self, action: Action) {
+        // ours: scrolling is all in pixels, so it can go past the end of the text.
+        if let Action::Scroll { lines } = action {
+            let row = self.0.borrow().editor.buffer().metrics().line_height;
+            self.scroll_by(Vector::new(0.0, lines as f32 * row));
+            return;
+        }
         let internal = self.0.get_mut();
-        // ours: a scroll at the end of the text goes on past it.
-        let action = match action {
-            Action::Scroll { lines } => Action::Scroll {
-                lines: scroll_past_end(internal.editor.buffer(), &mut internal.past_end, lines),
-            },
-            other => other,
-        };
 
         // ours: the first line an edit changes is the top of the selection, or the line the
         // caret lands on (Backspace at a line's start joins it to the one above).
         let before = internal.editor.cursor();
         let edit = action.is_edit();
-        // ours: a drag, Shift+arrow or scroll keeps a word or line selection's unit; any other
+        // ours: a drag or Shift+arrow keeps a word or line selection's unit; any other
         // action ends it, and so does the selection going.
         let whole = match action {
             Action::SelectWord => Some(Whole::Words),
             Action::SelectLine => Some(Whole::Lines),
-            Action::Drag(_) | Action::Select(_) | Action::Scroll { .. } => internal.whole,
+            Action::Drag(_) | Action::Select(_) => internal.whole,
             _ => None,
         };
         internal.editor.perform(action);
         internal.whole = whole.filter(|_| internal.editor.cursor().selection.is_some());
+        let caret = internal.editor.cursor().position;
         if edit {
             let anchor = before.selection.unwrap_or(before.position);
-            let first =
-                (before.position.line.min(anchor.line)).min(internal.editor.cursor().position.line);
+            let first = before.position.line.min(anchor.line).min(caret.line);
             internal.changed_from = Some(internal.changed_from.map_or(first, |l| l.min(first)));
         }
+    }
+
+    /// Scrolls by this many pixels, down past the end of the text too (see `scroll_past_end`).
+    /// Sideways it goes as far as the longest line in view, with wrapping off.
+    pub fn scroll_by(&mut self, by: Vector) {
+        let internal = self.0.get_mut();
+        let buffer = internal.editor.buffer();
+        let mut scroll = buffer.scroll();
+        scroll.vertical += scroll_past_end(buffer, &mut internal.past_end, by.y);
+        if buffer.wrap() == cosmic_text::Wrap::None && by.x != 0.0 {
+            let longest = buffer.layout_runs().map(|row| row.line_w);
+            let room = longest.fold(0.0, f32::max) - buffer.size().0.unwrap_or(0.0);
+            let furthest = room.max(scroll.horizontal);
+            scroll.horizontal = (scroll.horizontal + by.x).clamp(0.0, furthest);
+        }
+        internal.editor.set_scroll(scroll);
     }
 
     /// The line (paragraph) at the top of the view.
@@ -685,23 +712,24 @@ fn below_view(buffer: &cosmic_text::Buffer) -> Option<f32> {
 }
 
 /// ours: scrolling past the end of the text, so its last lines needn't sit on the editor's
-/// bottom edge. Takes a scroll of `lines` rows and returns the rows left for cosmic-text.
+/// bottom edge. Takes a scroll of `down` pixels and returns the pixels left for cosmic-text.
 /// Down, with the last row at the bottom of the view, the room `past_end` opens instead,
 /// until the text ends halfway up the editor: the view gets shorter, and cosmic-text scrolls
-/// the same rows to keep the last row at its bottom. Up, that room closes by as many rows as
-/// cosmic-text scrolls, which is as many as the view grows by.
-fn scroll_past_end(buffer: &cosmic_text::Buffer, past_end: &mut f32, lines: i32) -> i32 {
-    let row = buffer.metrics().line_height;
-    if lines < 0 {
-        *past_end = (*past_end + lines as f32 * row).max(0.0);
-        lines
+/// as far to keep the last row at its bottom. Up, that room closes by as much as cosmic-text
+/// scrolls, which is as much as the view grows by.
+fn scroll_past_end(buffer: &cosmic_text::Buffer, past_end: &mut f32, down: f32) -> f32 {
+    if down < 0.0 {
+        *past_end = (*past_end + down).max(0.0);
+        down
     } else if below_view(buffer).is_some_and(|below| below.abs() < 0.5) {
-        let view = buffer.size().1.unwrap_or(0.0);
-        let opened = lines.min(((view - *past_end) / 2.0 / row) as i32).max(0);
-        *past_end += opened as f32 * row;
+        let row = buffer.metrics().line_height;
+        let editor_height = buffer.size().1.unwrap_or(0.0) + *past_end;
+        let most = (editor_height / 2.0 / row).floor() * row;
+        let opened = down.min(most - *past_end).max(0.0);
+        *past_end += opened;
         opened
     } else {
-        lines
+        down
     }
 }
 
@@ -1282,20 +1310,12 @@ where
                         shell.capture_event();
                     }
                 }
-                Update::Scroll(lines) => {
-                    let bounds = self.content.0.borrow().editor.bounds();
-
-                    if bounds.height >= i32::MAX as f32 {
-                        return;
+                // ours: the app turns the wheel into pixels, as it knows the screen's scale.
+                Update::Scroll(delta) => {
+                    if let Some(on_scroll) = self.on_scroll {
+                        shell.publish(on_scroll(delta));
+                        shell.capture_event();
                     }
-
-                    let lines = lines + state.partial_scroll;
-                    state.partial_scroll = lines.fract();
-
-                    shell.publish(on_edit(Action::Scroll {
-                        lines: lines as i32,
-                    }));
-                    shell.capture_event();
                 }
                 Update::InputMethod(update) => match update {
                     Ime::Toggle(is_open) => {
@@ -1752,7 +1772,7 @@ enum Update<Message> {
     Drag(Point),
     Release,
     PastePrimary(Point),
-    Scroll(f32),
+    Scroll(mouse::ScrollDelta),
     InputMethod(Ime),
     Binding(Binding<Message>),
 }
@@ -1815,16 +1835,7 @@ impl<Message> Update<Message> {
                     _ => None,
                 },
                 mouse::Event::WheelScrolled { delta } if cursor.is_over(bounds) => {
-                    Some(Update::Scroll(match delta {
-                        mouse::ScrollDelta::Lines { y, .. } => {
-                            if y.abs() > 0.0 {
-                                y.signum() * -(y.abs() * 4.0).max(1.0)
-                            } else {
-                                0.0
-                            }
-                        }
-                        mouse::ScrollDelta::Pixels { y, .. } => -y / 4.0,
-                    }))
+                    Some(Update::Scroll(*delta))
                 }
                 _ => None,
             },
@@ -1971,6 +1982,46 @@ mod tests {
         assert_eq!(scroll(1_000), (36, 5), "the text ends halfway up");
         assert_eq!(scroll(-2), (34, 3), "the room closes with it");
         assert_eq!(scroll(-5), (29, 0), "then the text scrolls");
+    }
+
+    /// `text` in an editor of ten rows of 13 pixels and `width` across, laid out as the widget
+    /// does, with a closure that lays it out again.
+    fn laid_out(text: &str, width: f32, wrapping: Wrapping) -> (Content, impl Fn(&mut Content)) {
+        let lay_out = move |content: &mut Content| {
+            let internal = content.0.get_mut();
+            internal.editor.update(
+                Size::new(width, 130.0 - internal.past_end),
+                crate::ui::theme::MONO,
+                Pixels(10.0),
+                LineHeight::Relative(1.3),
+                wrapping,
+                &mut highlighter::PlainText::new(&()),
+            );
+        };
+        let mut content = Content::with_text(text);
+        lay_out(&mut content);
+        (content, lay_out)
+    }
+
+    #[test]
+    fn scrolling_moves_by_pixels_and_sideways_as_far_as_the_longest_line() {
+        let text = format!("{}\n{}", "x".repeat(40), "line\n".repeat(40));
+        let (mut content, lay_out) = laid_out(&text, 100.0, Wrapping::None);
+        let scroll = |content: &Content| content.0.borrow().editor.buffer().scroll();
+        content.scroll_by(Vector::new(0.0, 5.0));
+        lay_out(&mut content);
+        assert_eq!((scroll(&content).line, scroll(&content).vertical), (0, 5.0));
+        content.scroll_by(Vector::new(30.0, 0.0));
+        assert_eq!(scroll(&content).horizontal, 30.0);
+        content.scroll_by(Vector::new(9_999.0, 0.0));
+        let furthest = scroll(&content).horizontal;
+        assert!((100.0..200.0).contains(&furthest), "{furthest}");
+        content.scroll_by(Vector::new(-9_999.0, 0.0));
+        assert_eq!(scroll(&content).horizontal, 0.0);
+        // Wrapped, there is nothing to the side.
+        let (mut content, _) = laid_out(&text, 100.0, Wrapping::WordOrGlyph);
+        content.scroll_by(Vector::new(30.0, 0.0));
+        assert_eq!(scroll(&content).horizontal, 0.0);
     }
 
     /// A Markdown text in an editor `rows` rows high and 200 wide, laid out, with the highlighter

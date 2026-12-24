@@ -5,9 +5,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
+use iced::mouse::ScrollDelta;
 use iced::widget::{column, container, responsive, row, space, stack};
 use iced::window::{self, Direction};
-use iced::{Border, Element, Fill, Size, Subscription, Task, Theme, event, keyboard};
+use iced::{Border, Element, Fill, Size, Subscription, Task, Theme, Vector, event, keyboard};
 
 use crate::core::config::yaml_indent;
 use crate::core::counts::Counts;
@@ -90,6 +91,11 @@ pub struct App {
     /// Whether the Settings panel is open over the document.
     pub settings_open: bool,
     pub file_history: HistoryPanel,
+    /// How many of the screen's pixels make one of ours (2 on a high-resolution screen).
+    scale: f32,
+    /// What scrolling by whole screen pixels, and zooming by whole sizes, left over.
+    scroll_rest: Vector,
+    zoom_rest: f32,
     /// Whether the view opens at a saved top line, rather than around the cursor.
     scroll_restored: bool,
     /// Why the text must not be edited (open in another window, or it can't be saved); `None`
@@ -160,6 +166,15 @@ pub enum Opening {
     Fetched(Fetched),
 }
 
+/// What scrolls, for the app to turn into pixels.
+#[derive(Debug, Clone, Copy)]
+pub enum Scroll {
+    /// The wheel or a touchpad over the text or its scroll bar.
+    Wheel(ScrollDelta),
+    /// The scroll bar, by rows.
+    Rows(f32),
+}
+
 #[derive(Debug, Clone)]
 pub enum Message {
     Edit(Action),
@@ -212,8 +227,13 @@ pub enum Message {
     ToggleRewrite,
     /// Ctrl+Shift+R: the rewrite's draft back to the file as last saved.
     ResetRewrite,
-    /// Scrolling, selecting and the like in the original, read-only beside a rewrite's draft.
+    /// Selecting and the like in the original, read-only beside a rewrite's draft.
     Original(Action),
+    /// The wheel, a touchpad or the scroll bar, over the text or over a rewrite's original.
+    Scroll(Scroll),
+    OriginalScroll(Scroll),
+    /// How many of the screen's pixels make one of ours, when the window opens or that changes.
+    Rescaled(f32),
     /// What the draft changes from the original, compared off the UI thread; the number says
     /// which comparison it answers.
     Changed(u64, Changes),
@@ -314,6 +334,8 @@ pub enum Message {
 
     Assistant(AssistantAction),
     Picker(PickerAction),
+    /// The wheel or a touchpad over the Ctrl+O list.
+    PickerWheel(ScrollDelta),
     Find(FindAction),
     /// The modifier keys held changed.
     Modifiers(keyboard::Modifiers),
@@ -382,6 +404,9 @@ fn window_settings() -> window::Settings {
 /// How long typing must pause before the counts are redone. Counting a long text takes a while
 /// (about 2 ms for 1 MB), too long to do on every key.
 const COUNT_PAUSE: Duration = Duration::from_millis(300);
+
+/// How many rows a notch of the mouse wheel scrolls.
+const NOTCH_ROWS: f32 = 4.0;
 
 /// How strongly a rewrite's changes are lit, on top of a suggestion's tint: a little less than a
 /// suggestion, so they don't pull the eye from the text.
@@ -452,6 +477,9 @@ impl App {
             palette: None,
             settings_open: false,
             file_history: HistoryPanel::Closed,
+            scale: 1.0,
+            scroll_rest: Vector::ZERO,
+            zoom_rest: 0.0,
             scroll_restored: opened.scroll_line.is_some(),
             read_only_reason: opened.read_only_reason,
             syntax_problem: None,
@@ -573,12 +601,33 @@ impl App {
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
-            // Ctrl+wheel (⌘ on macOS) zooms the text instead of scrolling it, like Ctrl+= and Ctrl+-.
-            Message::Edit(Action::Scroll { lines }) if self.modifiers.command() => {
-                if lines != 0 {
-                    return self.update(Message::Zoom(-lines.signum() as f32));
+            // Ctrl+wheel (⌘ on macOS) zooms the text instead of scrolling it, like Ctrl+= and
+            // Ctrl+-, a size for each notch.
+            Message::Scroll(Scroll::Wheel(delta))
+            | Message::OriginalScroll(Scroll::Wheel(delta))
+                if self.modifiers.command() =>
+            {
+                let sizes = self.zoom_rest + self.wheel_notches(delta).y;
+                self.zoom_rest = sizes.fract();
+                if sizes.trunc() != 0.0 {
+                    return self.update(Message::Zoom(sizes.trunc()));
                 }
             }
+            Message::PickerWheel(delta) => {
+                let rows = -self.wheel_notches(delta).y * NOTCH_ROWS;
+                return self.update_picker(PickerAction::Scroll(rows));
+            }
+            Message::Scroll(scroll) => {
+                let by = self.scroll_pixels(scroll);
+                self.pane.content.scroll_by(by);
+            }
+            Message::OriginalScroll(scroll) => {
+                let by = self.scroll_pixels(scroll);
+                if let Some(original) = &mut self.original {
+                    original.content.scroll_by(by);
+                }
+            }
+            Message::Rescaled(scale) => self.scale = scale,
             // Shift+click selects from where the selection began (or the caret) to the click, as
             // a drag that ended there would. A plain click would drop the selection.
             Message::Edit(Action::Click(at)) if self.modifiers.shift() => {
@@ -855,6 +904,8 @@ impl App {
                     ]),
                     None => iced::widget::operation::focus(editor::EDITOR_ID),
                 };
+                let scale = window::scale_factor(self.main_window).map(Message::Rescaled);
+                let focus = Task::batch([focus, scale]);
                 // Under Wayland, files dropped on the window come through the clipboard crate.
                 // Elsewhere winit hears them (`shortcut`).
                 #[cfg(all(unix, not(target_os = "macos")))]
@@ -1437,6 +1488,45 @@ impl App {
         }
     }
 
+    /// How far `delta` turned the wheel, in notches: right and up. A touchpad says how far the
+    /// fingers went in the screen's own pixels, which makes parts of a notch.
+    fn wheel_notches(&self, delta: ScrollDelta) -> Vector {
+        match delta {
+            ScrollDelta::Lines { x, y } => Vector::new(x, y),
+            ScrollDelta::Pixels { x, y } => {
+                let notch = NOTCH_ROWS * self.settings.font_size * editor::LINE_HEIGHT;
+                Vector::new(x, y) * (1.0 / (self.scale * notch))
+            }
+        }
+    }
+
+    /// How many pixels `scroll` moves the view, right and down: as far as the fingers went on a
+    /// touchpad. It moves one way at a time, so a swipe down doesn't drift sideways, and by whole
+    /// pixels of the screen, which keep the text sharp; the rest is kept for the next one. With
+    /// wrapping off, Shift turns the wheel sideways (macOS has done that by itself already).
+    fn scroll_pixels(&mut self, scroll: Scroll) -> Vector {
+        let row = self.settings.font_size * editor::LINE_HEIGHT;
+        let by = match scroll {
+            Scroll::Rows(rows) => Vector::new(0.0, rows * row),
+            Scroll::Wheel(delta) => {
+                let turned = self.wheel_notches(delta) * -(NOTCH_ROWS * row);
+                match turned.x.abs() > turned.y.abs() {
+                    true => Vector::new(turned.x, 0.0),
+                    false if self.modifiers.shift() && !self.settings.word_wrap => {
+                        Vector::new(turned.y, 0.0)
+                    }
+                    false => Vector::new(0.0, turned.y),
+                }
+            }
+        };
+        let by = by + self.scroll_rest;
+        // The hundredth makes up for sums that fall just short of a whole pixel.
+        let whole = |by: f32| ((by * self.scale + 0.01 * by.signum()).trunc()) / self.scale;
+        let moved = Vector::new(whole(by.x), whole(by.y));
+        self.scroll_rest = by - moved;
+        moved
+    }
+
     /// iced puts a restored cursor at the bottom edge of the view; scroll it up to mid-view,
     /// using the window's real `size` (a tiling window manager may have resized it).
     fn scroll_cursor_to_middle(&self, size: Size) -> Task<Message> {
@@ -1582,6 +1672,7 @@ impl App {
         )
         .map(|message| match message {
             Message::Edit(action) => Message::Original(action),
+            Message::Scroll(scroll) => Message::OriginalScroll(scroll),
             // The menu is for the draft: a right click on the original does nothing.
             Message::ContextMenu(_) => Message::Original(Action::Scroll { lines: 0 }),
             other => other,
@@ -1658,6 +1749,9 @@ fn shortcut(event: iced::Event, status: event::Status, _window: window::Id) -> O
             return Some(Message::OpenPath(path));
         }
         iced::Event::Window(window::Event::Focused) => return Some(Message::WindowFocused),
+        iced::Event::Window(window::Event::Rescaled(scale)) => {
+            return Some(Message::Rescaled(scale));
+        }
         _ => return None,
     };
     // Ctrl+Enter accepts every suggested edit, Ctrl+Backspace rejects the current one, and
@@ -1773,6 +1867,7 @@ fn settings_key(message: Message) -> Option<Message> {
         | Message::ToggleLineNumbers
         | Message::ToggleWordWrap
         | Message::OpenPath(_)
+        | Message::Rescaled(_)
         | Message::Modifiers(_) => Some(message),
         _ => None,
     }
@@ -2642,13 +2737,40 @@ mod tests {
     fn ctrl_wheel_zooms_instead_of_scrolling() {
         let (_dir, _paths, mut app, _scratch) = scratch_window("");
         let size = app.settings.font_size;
-        let _ = app.update(Message::Edit(Action::Scroll { lines: -4 }));
+        let wheel = |y| Message::Scroll(Scroll::Wheel(ScrollDelta::Lines { x: 0.0, y }));
+        let _ = app.update(wheel(1.0));
         assert_eq!(app.settings.font_size, size, "a plain wheel scrolls");
         let _ = app.update(Message::Modifiers(keyboard::Modifiers::COMMAND));
-        let _ = app.update(Message::Edit(Action::Scroll { lines: -4 }));
+        let _ = app.update(wheel(1.0));
         assert_eq!(app.settings.font_size, size + 1.0, "wheel up is bigger");
-        let _ = app.update(Message::Edit(Action::Scroll { lines: 4 }));
+        let _ = app.update(wheel(-1.0));
         assert_eq!(app.settings.font_size, size);
+        // A touchpad's small steps add up to a notch before the size changes.
+        let _ = app.update(wheel(0.5));
+        assert_eq!(app.settings.font_size, size);
+        let _ = app.update(wheel(0.5));
+        assert_eq!(app.settings.font_size, size + 1.0);
+    }
+
+    #[test]
+    fn a_touchpad_scrolls_as_far_as_the_fingers_on_any_screen() {
+        let (_dir, _paths, mut app, _scratch) = scratch_window("");
+        let swipe = |x, y| Scroll::Wheel(ScrollDelta::Pixels { x, y });
+        assert_eq!(app.scroll_pixels(swipe(1.0, -10.0)), Vector::new(0.0, 10.0));
+        // Twice the screen pixels for the same way on a screen of scale 2.
+        let _ = app.update(Message::Rescaled(2.0));
+        assert_eq!(app.scroll_pixels(swipe(0.0, -20.0)), Vector::new(0.0, 10.0));
+        // Parts of a screen pixel wait for the rest.
+        assert_eq!(app.scroll_pixels(swipe(0.0, -0.6)), Vector::ZERO);
+        assert_eq!(app.scroll_pixels(swipe(0.0, -0.6)), Vector::new(0.0, 0.5));
+        app.scroll_rest = Vector::ZERO;
+        // A notch of the wheel is four rows. Shift turns it sideways only with wrapping off.
+        let notch = 4.0 * app.settings.font_size * editor::LINE_HEIGHT;
+        let wheel = || Scroll::Wheel(ScrollDelta::Lines { x: 0.0, y: -1.0 });
+        let _ = app.update(Message::Modifiers(keyboard::Modifiers::SHIFT));
+        assert_eq!(app.scroll_pixels(wheel()), Vector::new(0.0, notch));
+        app.settings.word_wrap = false;
+        assert_eq!(app.scroll_pixels(wheel()), Vector::new(notch, 0.0));
     }
 
     #[test]

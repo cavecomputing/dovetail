@@ -12,7 +12,7 @@
 use std::path::{Path, PathBuf};
 
 use iced::widget::operation::{focus, move_cursor_to_end};
-use iced::widget::{column, text, text_input};
+use iced::widget::{column, mouse_area, text, text_input};
 use iced::{Element, Task, Theme};
 
 use crate::core::folder::{Entry, complete, picker_rows, rows_of, split_typed, typed_folder};
@@ -38,6 +38,8 @@ pub struct Picker {
     selected: usize,
     /// The first row shown (see `select`).
     top: usize,
+    /// Rows scrolled by the wheel or touchpad that don't make a whole row yet.
+    wheel_rest: f32,
     /// The folder on a host listed last, which typing a name filters without asking again.
     listing: Option<Listing>,
     /// The host and folder the box names that isn't in hand, for `App::ask_for_listing`.
@@ -64,6 +66,8 @@ pub enum PickerAction {
     Pick(usize),
     /// →: into the highlighted folder.
     Into,
+    /// The wheel or touchpad over the list: scrolls it by this many rows.
+    Scroll(f32),
     /// ←: up to the folder above the one listed.
     Up,
     /// A host's folder arrived, or why it couldn't: the answer to the request with this number.
@@ -77,6 +81,7 @@ impl Picker {
             rows: Vec::new(),
             selected: 0,
             top: 0,
+            wheel_rest: 0.0,
             listing: None,
             wanted: None,
             asked_for: None,
@@ -132,6 +137,15 @@ impl Picker {
         self.selected = index;
         let lowest_top = (index + 1).saturating_sub(MAX_ROWS);
         self.top = self.top.clamp(lowest_top, index);
+    }
+
+    /// Scrolls the list by `rows`, keeping the highlight on a row that shows.
+    fn scroll(&mut self, rows: f32) {
+        let rows = rows + self.wheel_rest;
+        self.wheel_rest = rows.fract();
+        let last_top = self.rows.len().saturating_sub(MAX_ROWS);
+        self.top = (self.top.saturating_add_signed(rows as isize)).min(last_top);
+        self.selected = self.selected.clamp(self.top, self.top + MAX_ROWS - 1);
     }
 
     /// What the box holds once `entry` is chosen with Tab, Enter or →: its folder gone into,
@@ -227,6 +241,7 @@ impl App {
         };
         match action {
             PickerAction::Typed(typed) => picker.set_typed(typed),
+            PickerAction::Scroll(rows) => picker.scroll(rows),
             // For a request since overtaken by another.
             PickerAction::Listed(asked, _) if asked != picker.asked => {}
             PickerAction::Listed(_, listed) => {
@@ -402,6 +417,7 @@ pub fn view(picker: &Picker) -> Element<'_, Message> {
         true => warning(foot),
         false => comment(foot),
     };
+    let rows = mouse_area(rows).on_scroll(Message::PickerWheel);
     panel(column![prompt(search), rows, foot])
 }
 
@@ -438,6 +454,15 @@ mod tests {
         // Back up, the list stays until the highlight reaches its first row.
         picker.move_selection(-10);
         assert_eq!((picker.selected, picker.top), (20, 30 + 1 - MAX_ROWS));
+        // The wheel scrolls the list and takes the highlight along only when it must.
+        picker.scroll(-4.0);
+        assert_eq!((picker.selected, picker.top), (20, 13));
+        picker.scroll(-10.5);
+        assert_eq!((picker.selected, picker.top), (16, 3));
+        picker.scroll(-0.5);
+        assert_eq!((picker.selected, picker.top), (15, 2));
+        picker.scroll(100.0);
+        assert_eq!((picker.selected, picker.top), (17, 30 + 1 - MAX_ROWS));
         picker.move_selection(-100);
         assert_eq!((picker.selected, picker.top), (0, 0));
     }
