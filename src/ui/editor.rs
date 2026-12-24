@@ -21,7 +21,6 @@ use crate::core::markdown::{
     toggle_tasks,
 };
 use crate::core::review::{DisplayMap, Review, Shown, Suggestion, clashes};
-use crate::core::scratch::clamp_column;
 use crate::core::settings::{ReadingMode, Settings};
 use crate::core::syntax::{Syntax, toggle_comments};
 use crate::core::text_file::newlines_only;
@@ -1114,7 +1113,7 @@ impl Pane {
         let line = first.min(text.matches('\n').count());
         let start = offset(text, line, 0);
         let length = text[start..].find('\n').unwrap_or(text.len() - start);
-        self.put_caret(start + clamp_column(&text[start..start + length], column));
+        self.put_caret(start + text[start..start + length].floor_char_boundary(column));
         Ok(true)
     }
 

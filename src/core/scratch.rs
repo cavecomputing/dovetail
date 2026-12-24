@@ -73,24 +73,13 @@ impl ScratchState {
     }
 }
 
-/// `column` (a byte offset) limited to `line`'s length and moved back to the start of the
-/// character it falls in. A cursor inside a multi-byte character such as `…` would crash the
-/// editor on the next keystroke.
-pub fn clamp_column(line: &str, column: usize) -> usize {
-    let mut column = column.min(line.len());
-    while !line.is_char_boundary(column) {
-        column -= 1;
-    }
-    column
-}
-
 impl ScratchView {
     /// The saved cursor as (line, byte column) in `text`, kept inside it and on a character
     /// boundary.
     pub fn cursor_in(&self, text: &str) -> (usize, usize) {
         let lines: Vec<&str> = text.split('\n').collect();
         let line = self.cursor_line.min(lines.len() - 1);
-        (line, clamp_column(lines[line], self.cursor_column))
+        (line, lines[line].floor_char_boundary(self.cursor_column))
     }
 
     /// Saves only the cursor, for when they move but the text hasn't changed.
@@ -144,7 +133,7 @@ pub fn scratch_text_path(data_dir: &Path) -> PathBuf {
 }
 
 /// Claims the scratch space for this process, so a second window can't write over it. Keep the
-/// returned `File` open while the window lives; the claim ends with the process.
+/// returned `Lock` while the window lives; the claim ends with the process.
 /// `Err(TryLockError::WouldBlock)` means another window already has it.
 pub fn claim_scratch(data_dir: &Path) -> Result<Lock, TryLockError> {
     claim_lock(&scratch_lock_path(data_dir))
@@ -245,19 +234,6 @@ mod tests {
         assert!(load_history(dir.path()).is_empty());
         fs::write(dir.path().join(UNDO_FILE), "{not json").unwrap();
         assert!(load_history(dir.path()).is_empty());
-    }
-
-    #[test]
-    fn column_is_clamped_in_bytes_to_a_character_boundary() {
-        // "short…" is 6 characters but 8 bytes; byte 7 is inside the 3-byte "…".
-        assert_eq!(clamp_column("short…", 7), 5);
-        assert_eq!(clamp_column("short…", 8), 8);
-        assert_eq!(clamp_column("short…", 99), 8);
-        assert_eq!(
-            clamp_column("ééé", 6),
-            6,
-            "the end of the line stays the end"
-        );
     }
 
     #[test]

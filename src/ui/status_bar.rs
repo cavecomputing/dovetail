@@ -286,13 +286,7 @@ pub fn dot<'a>(color: Color) -> Element<'a, Message> {
 
 /// A small glyph button; `None` draws it without a click action.
 pub fn glyph_button<'a>(glyph: &'a str, on_press: Option<Message>) -> Element<'a, Message> {
-    button(text(glyph).size(14).center())
-        .width(22)
-        .height(20)
-        .padding(0)
-        .style(icon_button)
-        .on_press_maybe(on_press)
-        .into()
+    lit_glyph(glyph, None, on_press)
 }
 
 /// The assistant pane's speech-bubble toggle, highlighted while the pane is open.
@@ -332,7 +326,11 @@ pub fn glyph_toggle<'a>(glyph: &'a str, on: bool, on_press: Message) -> Element<
 }
 
 /// A small glyph button, highlighted at `strength` (0 to 1), or plain with none.
-fn lit_glyph<'a>(glyph: &'a str, strength: Option<f32>, on_press: Message) -> Element<'a, Message> {
+fn lit_glyph<'a>(
+    glyph: &'a str,
+    strength: Option<f32>,
+    on_press: impl Into<Option<Message>>,
+) -> Element<'a, Message> {
     button(text(glyph).size(14).center())
         .width(22)
         .height(20)
@@ -348,7 +346,7 @@ fn lit_glyph<'a>(glyph: &'a str, strength: Option<f32>, on_press: Message) -> El
                 None => icon_button(theme, status),
             }
         })
-        .on_press(on_press)
+        .on_press_maybe(on_press.into())
         .into()
 }
 

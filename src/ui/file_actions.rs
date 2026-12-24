@@ -115,11 +115,9 @@ impl App {
             Ok(Some(history)) => HistoryPanel::On(history),
             Err(error) => HistoryPanel::Failed(error.to_string()),
         };
-        iced::Task::none()
+        Task::none()
     }
-}
 
-impl App {
     /// Opens the file at `path` in this window (`open_here`). A file on a host comes as
     /// `alias:/path`, as the picker and the recent list name one.
     pub fn open_file(&mut self, path: PathBuf) -> Task<Message> {

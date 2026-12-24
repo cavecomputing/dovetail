@@ -121,10 +121,7 @@ pub fn markdown_ranges(line: &str, block: Block) -> (Vec<(Range<usize>, Markdown
     // Headings, rules and quotes start within 3 spaces of the line's start.
     let body = line.trim_start_matches(' ');
     if line.len() - body.len() <= 3 {
-        let hashes = body.bytes().take_while(|&byte| byte == b'#').count();
-        if (1..=6).contains(&hashes)
-            && matches!(body.as_bytes().get(hashes), None | Some(b' ' | b'\t'))
-        {
+        if is_heading(body) {
             return (whole(Markdown::Heading), next);
         }
         if is_rule(body) {

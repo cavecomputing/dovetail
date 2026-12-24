@@ -116,13 +116,9 @@ fn save_paths(path: &Path) -> io::Result<(PathBuf, PathBuf, PathBuf)> {
     // the longest a file system takes (255 bytes) would leave no room for the rest, and the file
     // could then never be saved.
     let name = name.to_string_lossy();
-    let mut cut = name.len().min(200);
-    while !name.is_char_boundary(cut) {
-        cut -= 1;
-    }
     let temp = dir.join(format!(
         ".{}.tmp-{}-{}",
-        &name[..cut],
+        &name[..name.floor_char_boundary(200)],
         std::process::id(),
         TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
     ));

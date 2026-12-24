@@ -7,6 +7,7 @@ use iced::widget::{column, container, mouse_area, responsive, space};
 use iced::{Element, Fill, Padding, Point};
 
 use crate::core::markdown::{BOLD, ITALIC};
+use crate::core::opened::Doc;
 use crate::core::syntax::Syntax;
 use crate::ui::app::{App, Message};
 use crate::ui::assistant_view::{LINE, SIZE};
@@ -139,7 +140,7 @@ fn groups(app: &App) -> Vec<Vec<Row>> {
         for (name, message) in tools(syntax) {
             tools_for_file.push((name.to_lowercase(), "", Some(message)));
         }
-        if matches!(app.doc, crate::core::opened::Doc::Scratch) {
+        if matches!(app.doc, Doc::Scratch) {
             tools_for_file.push(row(
                 "save selection as",
                 "Ctrl+Shift+S",
