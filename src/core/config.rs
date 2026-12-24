@@ -308,15 +308,22 @@ pub fn toml_problem(text: &str) -> Option<String> {
 }
 
 /// Why `text` isn't a valid INI file, or `None` if it is. INI has no one standard, so this only
-/// asks that every line is a `[section]`, a `key = value` (or `key: value`), a comment, blank, or
-/// indented to carry on the value above it.
+/// asks that every line is a `[section]`, a `key = value` (or `key: value`, or one word, which git
+/// and MySQL read as switched on), a comment, blank, or carries on the value above it: indented,
+/// or after a `\` at the end of a line, as git and systemd have it.
 pub fn ini_problem(text: &str) -> Option<String> {
-    let mut after_value = false;
+    let (mut after_value, mut after_backslash) = (false, false);
     for (index, line) in text.lines().enumerate() {
         let rest = line.trim();
+        // systemd lets comments come between the lines a `\` joins.
+        if rest.starts_with([';', '#']) {
+            after_value = false;
+            continue;
+        }
         // An indented line under a value carries that value on, as Python's configparser reads it.
-        let carries_on = indent(line) > 0 && after_value;
-        let problem = if rest.is_empty() || rest.starts_with([';', '#']) || carries_on {
+        let carries_on = indent(line) > 0 && after_value || after_backslash;
+        let one_word = !rest.contains(char::is_whitespace) && !rest.starts_with(['[', '=', ':']);
+        let problem = if one_word || carries_on {
             None
         } else if rest.starts_with('[') {
             (!rest.ends_with(']')).then_some("a [section] needs its closing ]")
@@ -332,7 +339,8 @@ pub fn ini_problem(text: &str) -> Option<String> {
                 indent(line) + 1
             ));
         }
-        after_value = !rest.is_empty() && !rest.starts_with([';', '#', '[']);
+        after_value = !rest.is_empty() && !rest.starts_with('[');
+        after_backslash = rest.ends_with('\\');
     }
     None
 }
@@ -510,6 +518,11 @@ mod tests {
                 .starts_with("Invalid TOML at line 2, column ")
         );
         assert_eq!(ini_problem("; c\n[s]\nk = v\n  more of v\n\nx: y\n"), None);
+        // A git alias or a systemd unit's command over several lines, and git's bare `bare`.
+        let joined = "[s]\nExecStart=run \\\n# why\n--one two \\\n--three four\nbare\n";
+        assert_eq!(ini_problem(joined), None);
+        assert!(ini_problem("[s]\nk = v\n--three four\n").is_some());
+        assert!(ini_problem("=v\n").is_some());
         assert_eq!(
             ini_problem("[s]\nk = v\njust words\n"),
             Some(
