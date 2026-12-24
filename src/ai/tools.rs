@@ -551,6 +551,7 @@ mod tests {
             call_id: "call_1".to_string(),
             name: name.to_string(),
             arguments: arguments.to_string(),
+            extra: Value::Null,
         }
     }
 

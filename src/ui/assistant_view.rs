@@ -172,6 +172,7 @@ fn chat(app: &App) -> Element<'_, Message> {
                 turn += 1;
                 entries.push(prompt(text));
             }
+            Item::Thinking(_) => {}
             Item::Assistant { text, tool_calls } => {
                 if !text.is_empty() {
                     flush(&mut entries, &mut steps);

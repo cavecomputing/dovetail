@@ -14,7 +14,7 @@
 
 use serde_json::Value;
 
-use crate::ai::client::{Item, Reply, Request, StreamEvent, ToolCall};
+use crate::ai::client::{Item, Reply, Request, StreamEvent, Thinking, ToolCall};
 use crate::ai::context::{Snapshot, instructions, open_text, turn_note};
 use crate::ai::tools::{self, Suggestion, catalogue};
 use crate::core::settings::Settings;
@@ -31,6 +31,8 @@ pub struct Conversation {
     pub items: Vec<Item>,
     /// The reply arriving now: its text so far.
     pub reply: String,
+    /// The reasoning behind the reply arriving now, and the address it comes from.
+    thinking: Thinking,
     /// The tool calls in the reply arriving now.
     calls: Vec<ToolCall>,
     /// Edits the model just proposed, for the pane to take and show.
@@ -109,7 +111,13 @@ impl Conversation {
             &items,
         );
         match &request {
-            Ok(_) => self.rounds += 1,
+            Ok(request) => {
+                self.rounds += 1;
+                self.thinking = Thinking {
+                    url: request.url.clone(),
+                    ..Thinking::default()
+                };
+            }
             Err(reason) => self.end_turn(Some(reason.clone())),
         }
         request
@@ -123,6 +131,14 @@ impl Conversation {
         match event {
             StreamEvent::Text(piece) => {
                 self.reply.push_str(&piece);
+                Next::Wait
+            }
+            StreamEvent::Thinking(piece) => {
+                self.thinking.text.push_str(&piece);
+                Next::Wait
+            }
+            StreamEvent::ThinkingItem(item) => {
+                self.thinking.items.push(item);
                 Next::Wait
             }
             StreamEvent::ToolCall(call) => {
@@ -167,6 +183,8 @@ impl Conversation {
                 call.arguments = "{}".to_string();
             }
         }
+        let signed = calls.iter().any(|call| !call.extra.is_null());
+        self.keep_thinking(signed);
         self.items.push(Item::Assistant {
             text: std::mem::take(&mut self.reply),
             tool_calls: kept,
@@ -199,13 +217,25 @@ impl Conversation {
         Next::SendAgain
     }
 
+    /// Puts the reasoning behind the reply about to be kept in front of it, when there is any or
+    /// the reply's tool calls are `signed` (its address says where the signatures may go back).
+    fn keep_thinking(&mut self, signed: bool) {
+        let thinking = std::mem::take(&mut self.thinking);
+        if signed || !thinking.text.is_empty() || !thinking.items.is_empty() {
+            self.items.push(Item::Thinking(thinking));
+        }
+    }
+
     /// Ends the turn, keeping any text that arrived. Tool calls without results are dropped, since
     /// both formats refuse a call with no result. A question that got nothing back is taken out
     /// (into `unanswered`); one whose tools ran but got no answer is answered with `NO_ANSWER`.
     fn end_turn(&mut self, error: Option<String>) {
         let text = std::mem::take(&mut self.reply);
         self.calls.clear();
+        // Reasoning items matter only to a reply with tool calls, and a stopped one's are cut short.
+        self.thinking.items.clear();
         if !text.is_empty() {
+            self.keep_thinking(false);
             self.items.push(Item::Assistant {
                 text,
                 tool_calls: Vec::new(),
@@ -214,6 +244,18 @@ impl Conversation {
             self.unanswered = Some(text.clone());
             self.items.pop();
         } else if let Some(Item::ToolResult { .. }) = self.items.last() {
+            // DeepSeek wants reasoning on every reply once one had some, so this one gets it too.
+            let earlier = self.items.iter().rev().find_map(|item| match item {
+                Item::Thinking(thinking) if !thinking.text.is_empty() => Some(thinking.url.clone()),
+                _ => None,
+            });
+            if let Some(url) = earlier {
+                self.items.push(Item::Thinking(Thinking {
+                    url,
+                    text: NO_ANSWER.to_string(),
+                    items: Vec::new(),
+                }));
+            }
             self.items.push(Item::Assistant {
                 text: NO_ANSWER.to_string(),
                 tool_calls: Vec::new(),
@@ -244,7 +286,10 @@ pub async fn test_connection(settings: &Settings, api_key: Option<&str>) -> Resu
     while let Some(event) = reply.next().await {
         match event {
             StreamEvent::Text(piece) => text.push_str(&piece),
-            StreamEvent::ToolCall(_) | StreamEvent::Done => {}
+            StreamEvent::Thinking(_)
+            | StreamEvent::ThinkingItem(_)
+            | StreamEvent::ToolCall(_)
+            | StreamEvent::Done => {}
             StreamEvent::Failed(reason) => return Err(reason),
         }
     }
@@ -268,6 +313,7 @@ mod tests {
             call_id: call_id.to_string(),
             name: name.to_string(),
             arguments: arguments.to_string(),
+            extra: Value::Null,
         })
     }
 
@@ -622,6 +668,118 @@ data: {\"type\":\"response.completed\",\"response\":{}}\n\n";
         assert_eq!(input[2]["call_id"], "call_W");
         assert!(input[2]["output"].as_str().unwrap().contains("\"line\":2"));
         assert_eq!(bodies[1]["instructions"], bodies[0]["instructions"]);
+    }
+
+    #[tokio::test]
+    async fn reasoning_and_signatures_go_back_only_to_the_server_they_came_from() {
+        let call = r#"{"index":0,"id":"call_C","function":{"name":"find_text","arguments":"{\"text\":\"warm\"}"},"extra_content":{"google":{"thought_signature":"sig"}}}"#;
+        let first = format!(
+            "data: {{\"choices\":[{{\"delta\":{{\"reasoning_content\":\"Look \"}}}}]}}\n\n\
+data: {{\"choices\":[{{\"delta\":{{\"reasoning_content\":\"first.\"}}}}]}}\n\n\
+data: {{\"choices\":[{{\"delta\":{{\"tool_calls\":[{call}]}},\"finish_reason\":\"tool_calls\"}}]}}\n\n"
+        );
+        let second = "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"Found.\"}}]}\n\n\
+data: {\"choices\":[{\"delta\":{\"content\":\"Line 2.\"},\"finish_reason\":\"stop\"}]}\n\n";
+        let done = |_| (200, second.to_string());
+        let (base, server) = serve(vec![(200, first), done(()), done(())]).await;
+        let settings = settings_for(&base, RequestFormat::ChatCompletions);
+        let mut talk = Conversation::default();
+        for question in ["Where is warm?", "Sure?"] {
+            talk.ask(question, snapshot("cold\nwarm"));
+            let mut next = Next::SendAgain;
+            while next == Next::SendAgain {
+                let reply = Reply::new(talk.request(&settings, None).unwrap());
+                for event in all_events(reply).await {
+                    next = talk.receive(event);
+                }
+            }
+        }
+        // After tool calls, and on later questions too.
+        let seen = server.await.unwrap();
+        let messages = &seen[2].body["messages"];
+        assert_eq!(messages[2]["reasoning_content"], "Look first.");
+        let sent = &messages[2]["tool_calls"][0];
+        assert_eq!(sent["extra_content"]["google"]["thought_signature"], "sig");
+        assert_eq!(messages[4]["content"], "Line 2.");
+        assert_eq!(messages[4]["reasoning_content"], "Found.");
+
+        // Settings now name another server: it gets the plain conversation.
+        let (base, server) = serve(vec![done(())]).await;
+        let settings = settings_for(&base, RequestFormat::ChatCompletions);
+        talk.ask("And now?", snapshot("cold\nwarm"));
+        all_events(Reply::new(talk.request(&settings, None).unwrap())).await;
+        let sent = server.await.unwrap()[0].body.to_string();
+        assert!(sent.contains("call_C"));
+        assert!(!sent.contains("reasoning_content") && !sent.contains("extra_content"));
+    }
+
+    #[test]
+    fn a_stopped_reply_keeps_the_reasoning_that_came_with_it() {
+        let mut talk = Conversation::default();
+        talk.ask("Hi", snapshot(""));
+        talk.request(&settings(), None).unwrap();
+        talk.receive(StreamEvent::Thinking("Hm.".into()));
+        talk.receive(StreamEvent::ThinkingItem(Value::Null));
+        talk.receive(StreamEvent::Text("Half a".into()));
+        talk.stop();
+        let Item::Thinking(thinking) = &talk.items[1] else {
+            panic!("expected the reasoning, got {:?}", talk.items[1]);
+        };
+        assert_eq!((thinking.text.as_str(), thinking.items.len()), ("Hm.", 0));
+        // A question whose tools ran but got no answer has reasoning on its stand-in answer too.
+        talk.ask("Look", snapshot("text"));
+        talk.request(&settings(), None).unwrap();
+        talk.receive(tool_call("c1", "get_document", "{}"));
+        talk.receive(StreamEvent::Done);
+        talk.stop();
+        let [.., Item::Thinking(thinking), Item::Assistant { text, .. }] = &talk.items[..] else {
+            panic!("expected reasoning and an answer, got {:?}", talk.items);
+        };
+        assert_eq!(
+            (thinking.text.as_str(), text.as_str()),
+            (NO_ANSWER, NO_ANSWER)
+        );
+        let kept = talk.items.len();
+        // Reasoning with no reply after it is dropped with its question.
+        talk.ask("Again", snapshot(""));
+        talk.request(&settings(), None).unwrap();
+        talk.receive(StreamEvent::Thinking("Hm.".into()));
+        talk.stop();
+        assert_eq!(talk.items.len(), kept);
+    }
+
+    #[tokio::test]
+    async fn encrypted_reasoning_goes_back_before_its_tool_calls_until_the_answer() {
+        let first = "data: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"id\":\"rs_1\",\"type\":\"reasoning\",\"summary\":[],\"encrypted_content\":\"secret\"}}\n\n\
+data: {\"type\":\"response.output_item.done\",\"output_index\":1,\"item\":{\"id\":\"fc_1\",\"type\":\"function_call\",\"call_id\":\"call_W\",\"name\":\"find_text\",\"arguments\":\"{\\\"text\\\":\\\"warm\\\"}\"}}\n\n\
+data: {\"type\":\"response.completed\",\"response\":{}}\n\n";
+        let answer = "data: {\"type\":\"response.output_text.delta\",\"delta\":\"Line 2.\"}\n\n\
+data: {\"type\":\"response.completed\",\"response\":{}}\n\n";
+        let (base, server) = serve(vec![
+            (200, first.to_string()),
+            (200, answer.to_string()),
+            (200, answer.to_string()),
+        ])
+        .await;
+        let settings = settings_for(&base, RequestFormat::Responses);
+        let mut talk = Conversation::default();
+        for question in ["Where is warm?", "Sure?"] {
+            talk.ask(question, snapshot("cold\nwarm"));
+            let mut next = Next::SendAgain;
+            while next == Next::SendAgain {
+                let reply = Reply::new(talk.request(&settings, None).unwrap());
+                for event in all_events(reply).await {
+                    next = talk.receive(event);
+                }
+            }
+        }
+        let seen = server.await.unwrap();
+        let input = &seen[1].body["input"];
+        assert_eq!(input[1]["type"], "reasoning");
+        assert_eq!(input[1]["encrypted_content"], "secret");
+        assert_eq!(input[1].get("id"), None);
+        assert_eq!(input[2]["type"], "function_call");
+        assert!(!seen[2].body["input"].to_string().contains("secret"));
     }
 
     #[tokio::test]

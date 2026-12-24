@@ -40,6 +40,9 @@ pub enum Item {
     /// What the user typed, and the app's note about the document at that moment (sent with it,
     /// not shown in the chat).
     User { text: String, note: String },
+    /// The reasoning behind the reply after it. Never shown, only sent back: DeepSeek refuses the
+    /// next request without it, and OpenAI's models carry on better from it.
+    Thinking(Thinking),
     /// One reply from the model: its text (maybe empty) and the tools it asked to run.
     Assistant {
         text: String,
@@ -47,6 +50,18 @@ pub enum Item {
     },
     /// What a tool gave back, for the call with this id.
     ToolResult { call_id: String, output: String },
+}
+
+/// A reply's reasoning, as the server sent it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Thinking {
+    /// The address that sent it. No other server is sent it back, since one that doesn't know
+    /// these fields may refuse them.
+    pub url: String,
+    /// Chat Completions' `reasoning_content`.
+    pub text: String,
+    /// The Responses format's encrypted `reasoning` items, or OpenRouter's `reasoning_details`.
+    pub items: Vec<Value>,
 }
 
 /// The model asking the app to run one tool.
@@ -57,6 +72,9 @@ pub struct ToolCall {
     pub name: String,
     /// The arguments as the model wrote them: a JSON object, as text.
     pub arguments: String,
+    /// Chat Completions' `extra_content`, `Null` from most servers. Gemini signs its calls there
+    /// and refuses a call sent back without its signature.
+    pub extra: Value,
 }
 
 /// A piece of a streaming reply.
@@ -64,6 +82,10 @@ pub struct ToolCall {
 pub enum StreamEvent {
     /// The next piece of the reply's text.
     Text(String),
+    /// The next piece of the reasoning before the reply (`Thinking::text`).
+    Thinking(String),
+    /// One of the reasoning's `Thinking::items`.
+    ThinkingItem(Value),
     /// A tool the model wants run, with all its arguments. These come after the text, just
     /// before `Done`.
     ToolCall(ToolCall),
@@ -76,7 +98,7 @@ pub enum StreamEvent {
 /// One request, ready to send: where it goes, the key, and the JSON body.
 #[derive(Clone)]
 pub struct Request {
-    url: String,
+    pub url: String,
     api_key: Option<String>,
     format: RequestFormat,
     body: Value,
@@ -100,18 +122,17 @@ impl Request {
             "" => DEFAULT_BASE_URL,
             base => base,
         };
-        let (path, body) = match settings.request_format {
-            RequestFormat::Responses => (
-                "responses",
-                responses_body(model, instructions, tools, items),
-            ),
-            RequestFormat::ChatCompletions => (
-                "chat/completions",
-                chat_body(model, instructions, tools, items),
-            ),
+        let path = match settings.request_format {
+            RequestFormat::Responses => "responses",
+            RequestFormat::ChatCompletions => "chat/completions",
+        };
+        let url = format!("{base}/{path}");
+        let body = match settings.request_format {
+            RequestFormat::Responses => responses_body(&url, model, instructions, tools, items),
+            RequestFormat::ChatCompletions => chat_body(&url, model, instructions, tools, items),
         };
         Ok(Request {
-            url: format!("{base}/{path}"),
+            url,
             api_key: api_key
                 .map(str::trim)
                 .filter(|key| !key.is_empty())
@@ -133,11 +154,26 @@ fn with_note(text: &str, note: &str) -> String {
 
 /// A Responses API body. Tool calls go back as `function_call` items without their server `id`:
 /// OpenAI refuses an id whose reasoning item isn't sent along, and the `call_id` is what pairs a
-/// call with its `function_call_output`.
-fn responses_body(model: &str, instructions: &str, tools: &[Tool], items: &[Item]) -> Value {
+/// call with its `function_call_output`. Reasoning items go back without theirs for the same
+/// reason, and only for the question being answered: OpenAI ignores older ones.
+fn responses_body(
+    url: &str,
+    model: &str,
+    instructions: &str,
+    tools: &[Tool],
+    items: &[Item],
+) -> Value {
     let mut input = Vec::new();
-    for item in items {
+    let question = items
+        .iter()
+        .rposition(|item| matches!(item, Item::User { .. }));
+    for (index, item) in items.iter().enumerate() {
         match item {
+            Item::Thinking(thinking) => {
+                if thinking.url == url && Some(index) > question {
+                    input.extend(thinking.items.iter().cloned());
+                }
+            }
             Item::User { text, note } => {
                 input.push(json!({ "role": "user", "content": with_note(text, note) }));
             }
@@ -188,11 +224,17 @@ fn responses_body(model: &str, instructions: &str, tools: &[Tool], items: &[Item
 }
 
 /// A Chat Completions body: the instructions as the system message, each reply's tool calls on
-/// its assistant message, and each result as a `tool` message.
-fn chat_body(model: &str, instructions: &str, tools: &[Tool], items: &[Item]) -> Value {
+/// its assistant message, and each result as a `tool` message. A reply's reasoning goes back on
+/// its message, to the server it came from.
+fn chat_body(url: &str, model: &str, instructions: &str, tools: &[Tool], items: &[Item]) -> Value {
     let mut messages = vec![json!({ "role": "system", "content": instructions })];
+    let mut thinking = None;
     for item in items {
-        let message = match item {
+        let mut message = match item {
+            Item::Thinking(found) => {
+                thinking = Some(found).filter(|found| found.url == url);
+                continue;
+            }
             Item::User { text, note } => {
                 json!({ "role": "user", "content": with_note(text, note) })
             }
@@ -203,11 +245,15 @@ fn chat_body(model: &str, instructions: &str, tools: &[Tool], items: &[Item]) ->
                 let calls: Vec<Value> = tool_calls
                     .iter()
                     .map(|call| {
-                        json!({
+                        let mut sent = json!({
                             "id": call.call_id,
                             "type": "function",
                             "function": { "name": call.name, "arguments": call.arguments },
-                        })
+                        });
+                        if thinking.is_some() && !call.extra.is_null() {
+                            sent["extra_content"] = call.extra.clone();
+                        }
+                        sent
                     })
                     .collect();
                 let content = match text.is_empty() {
@@ -220,6 +266,13 @@ fn chat_body(model: &str, instructions: &str, tools: &[Tool], items: &[Item]) ->
                 json!({ "role": "tool", "tool_call_id": call_id, "content": output })
             }
         };
+        if let Some(thinking) = thinking.take() {
+            if !thinking.items.is_empty() {
+                message["reasoning_details"] = json!(thinking.items);
+            } else if !thinking.text.is_empty() {
+                message["reasoning_content"] = json!(thinking.text);
+            }
+        }
         messages.push(message);
     }
     let tools: Vec<Value> = tools
@@ -498,6 +551,18 @@ impl Decoder {
         let kind = json["type"].as_str().unwrap_or(name);
         match kind {
             "response.output_text.delta" => text_event(&json["delta"]),
+            // The request stores nothing on the server, so the reasoning comes encrypted, to be
+            // sent back; without that it is no use to the server.
+            "response.output_item.done"
+                if json["item"]["type"] == "reasoning"
+                    && json["item"]["encrypted_content"].is_string() =>
+            {
+                vec![StreamEvent::ThinkingItem(json!({
+                    "type": "reasoning",
+                    "summary": json["item"]["summary"].as_array().cloned().unwrap_or_default(),
+                    "encrypted_content": json["item"]["encrypted_content"],
+                }))]
+            }
             "response.output_item.added" | "response.output_item.done"
                 if json["item"]["type"] == "function_call" =>
             {
@@ -562,7 +627,14 @@ impl Decoder {
             return Vec::new();
         };
         let delta = &choice["delta"];
-        let mut events = text_event(&delta["content"]);
+        let mut events = Vec::new();
+        if let Some(reasoning) = delta["reasoning_content"].as_str() {
+            events.push(StreamEvent::Thinking(reasoning.to_string()));
+        }
+        for detail in delta["reasoning_details"].as_array().into_iter().flatten() {
+            events.push(StreamEvent::ThinkingItem(detail.clone()));
+        }
+        events.extend(text_event(&delta["content"]));
         events.extend(text_event(&delta["refusal"]));
         for (position, piece) in delta["tool_calls"]
             .as_array()
@@ -587,6 +659,9 @@ impl Decoder {
             if let Some(arguments) = piece["function"]["arguments"].as_str() {
                 call.arguments.push_str(arguments);
             }
+            if !piece["extra_content"].is_null() {
+                call.extra = piece["extra_content"].clone();
+            }
         }
         match choice["finish_reason"].as_str() {
             Some("length") => {
@@ -608,6 +683,7 @@ impl Decoder {
                     call_id: String::new(),
                     name: String::new(),
                     arguments: String::new(),
+                    extra: Value::Null,
                 };
                 self.calls.push((key, call));
                 self.calls.len() - 1
@@ -763,6 +839,7 @@ pub(crate) mod tests {
             call_id: call_id.to_string(),
             name: name.to_string(),
             arguments: arguments.to_string(),
+            extra: Value::Null,
         }
     }
 
@@ -917,6 +994,33 @@ data: [DONE]\n\n";
     }
 
     #[test]
+    fn openrouters_reasoning_details_go_back_on_the_message() {
+        let stream = "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"Hm.\",\"reasoning_details\":[{\"type\":\"reasoning.encrypted\",\"data\":\"x\"}]}}]}\n\n";
+        let events = decoded(RequestFormat::ChatCompletions, &[stream.as_bytes()]);
+        let detail = json!({ "type": "reasoning.encrypted", "data": "x" });
+        let expected = [
+            StreamEvent::Thinking("Hm.".to_string()),
+            StreamEvent::ThinkingItem(detail.clone()),
+            StreamEvent::Done,
+        ];
+        assert_eq!(events, expected);
+        let items = [
+            Item::Thinking(Thinking {
+                url: "u".to_string(),
+                text: "Hm.".to_string(),
+                items: vec![detail.clone()],
+            }),
+            Item::Assistant {
+                text: String::new(),
+                tool_calls: vec![call("c1", "find_text", "{}")],
+            },
+        ];
+        let message = &chat_body("u", "m", "", &[], &items)["messages"][1];
+        assert_eq!(message["reasoning_details"], json!([detail]));
+        assert_eq!(message.get("reasoning_content"), None);
+    }
+
+    #[test]
     fn errors_in_the_stream_are_reported_in_words() {
         let failed = |format, stream: &str| match decoded(format, &[stream.as_bytes()]).pop() {
             Some(StreamEvent::Failed(reason)) => reason,
@@ -977,7 +1081,7 @@ data: [DONE]\n\n";
         ];
         let tools = [find_tool()];
 
-        let body = responses_body("m", "Be kind.", &tools, &items);
+        let body = responses_body("u", "m", "Be kind.", &tools, &items);
         assert_eq!(body["instructions"], "Be kind.");
         assert_eq!(body["stream"], true);
         assert_eq!(body["store"], false);
@@ -995,7 +1099,7 @@ data: [DONE]\n\n";
         assert_eq!(body["tools"][0]["strict"], false);
         assert_eq!(body["tools"][0]["parameters"]["type"], "object");
 
-        let body = chat_body("m", "Be kind.", &tools, &items);
+        let body = chat_body("u", "m", "Be kind.", &tools, &items);
         assert_eq!(
             body["messages"],
             json!([
