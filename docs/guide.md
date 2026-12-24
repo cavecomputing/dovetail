@@ -123,8 +123,8 @@ Settings and keep editing while it works. Reopen Settings to see the result. **R
 means you can close and reopen the app when you're ready. Open windows keep running their old version.
 
 `--update` checks and installs in one step. Both use the same build for your system (Linux and
-Windows on x86_64, and macOS) and run it with `--version` before replacing the app. The install
-folder must be writable. For package installs, use your package manager (see the Arch steps above).
+Windows on x86_64, and macOS), check it against GitHub's checksum and run it with `--version`
+before replacing the app. The install folder must be writable. For package installs, use your package manager (see the Arch steps above).
 On Windows
 the old `dovetail.exe` is renamed `dovetail.exe.old` (a running program can't be deleted) and
 cleared by the next update, and the command-line result shows in a message box, since the app has no console.

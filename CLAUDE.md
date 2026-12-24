@@ -292,9 +292,12 @@ src/
                          outside-change check
     recent.rs            the recently opened files and where each was left (data folder), fuzzy
                          matching
+    recovery.rs          a file's history, for files it is switched on for: up to five earlier saves
+                         kept in the data folder (never for likely secrets), to restore from Settings
     text_model.rs        a pane's text and its undo/redo history, in byte offsets
     update.rs            `--update`: the latest GitHub release's build for this system, unpacked
-                         beside the running app, checked with `--version`, and renamed over it
+                         beside the running app, checked against GitHub's checksum and
+                         with `--version`, and renamed over it
                          (the whole `.app` bundle on macOS)
     uri_list.rs          the files in a `text/uri-list`, the form Wayland hands dropped files over in
     untitled.rs          Ctrl+N's windows: a numbered empty file in the data folder that the new

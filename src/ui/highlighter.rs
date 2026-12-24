@@ -1,7 +1,6 @@
 //! How the editor colours its text: Markdown in .md files; JSON, YAML, TOML and INI files; shell
-//! scripts; XML
-//! tags and {{macros}}; and in review mode the text suggestions take out and put in. iced asks
-//! for the colours one line at a time.
+//! scripts; XML tags and {{macros}}; and in review mode the text suggestions take out and put in.
+//! iced asks for the colours one line at a time.
 
 use std::ops::Range;
 

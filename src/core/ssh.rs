@@ -90,10 +90,10 @@ fn word(line: &str, at: usize, end: usize) -> Option<(Range<usize>, usize)> {
 }
 
 /// Every keyword OpenSSH's ssh_config and sshd_config know (as of OpenSSH 10.6, plus the GSSAPI
-/// key exchange ones Debian and Red Hat patch in and macOS's `UseKeychain`), in the man pages' casing. One list for both
-/// files: ssh accepts them in any case, and a client option in sshd_config is rare enough that
-/// telling the two apart isn't worth a second list. `ssh` refuses to run at all on a keyword it
-/// doesn't know, so a typo here is worth a word.
+/// key exchange ones Debian and Red Hat patch in and macOS's `UseKeychain`), in the man pages'
+/// casing. One list for both files: ssh accepts them in any case, and a client option in
+/// sshd_config is rare enough that telling the two apart isn't worth a second list. `ssh` refuses
+/// to run at all on a keyword it doesn't know, so a typo here is worth a word.
 pub const KEYWORDS: &[&str] = &[
     "AcceptEnv",
     "AddKeysToAgent",

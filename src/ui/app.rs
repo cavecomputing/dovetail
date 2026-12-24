@@ -677,7 +677,7 @@ impl App {
                         Some(marker) => self.pane.toggle_comment(marker),
                         None => Ok(false),
                     },
-                    // Ctrl+B, Ctrl+I and Ctrl+Shift+X outside Markdown do nothing, and the arm's
+                    // Ctrl+B, Ctrl+I and Ctrl+Shift+Enter outside Markdown do nothing, and the arm's
                     // pattern lets no other message in.
                     _ => Ok(false),
                 };

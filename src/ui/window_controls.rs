@@ -53,8 +53,8 @@ pub const CORNER: f32 = 12.0;
 
 /// GNOME's Mutter gives an undecorated window square corners and offers no server-side
 /// decorations, so there we draw our own rounded ones on a transparent window. Every other
-/// desktop and OS frames the window itself (macOS: rounded by the system, which Matt dislikes
-/// doubled; Windows 11: `corner_preference`; tiling window managers: square on purpose).
+/// desktop and OS frames the window itself (macOS: rounded by the system, and rounding it twice
+/// looked wrong; Windows 11: `corner_preference`; tiling window managers: square on purpose).
 pub fn rounded() -> bool {
     let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
     cfg!(target_os = "linux") && desktop.to_lowercase().contains("gnome")
