@@ -469,9 +469,10 @@ impl Pane {
     }
 
     /// Ctrl+G: puts the caret at the start of `line` (counted from 0), or at the end of the text
-    /// past its last line, which scrolls it into view.
+    /// past its last line, which goes mid-view if it was out of view.
     pub fn go_to_line(&mut self, line: usize) {
         self.put_caret(offset(self.model.text(), line, 0));
+        self.content.center_caret();
     }
 
     /// Selects byte range `range` of the model's text with the caret at its end, which scrolls
@@ -690,6 +691,7 @@ impl Pane {
         others.push(selected);
         others.sort_by_key(|range| range.start);
         self.select(next);
+        self.content.center_caret();
         self.others = others;
         Ok(true)
     }

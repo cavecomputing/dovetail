@@ -231,10 +231,11 @@ impl App {
             .map_or(self.pane.caret(), |range| range.start)
     }
 
-    /// Selects the current match in the editor, so the view scrolls to it.
+    /// Selects the current match in the editor, mid-view if it was out of view.
     fn select_match(&mut self) {
         if let Some(current) = self.find.current {
             self.pane.select(self.find.matches[current].clone());
+            self.pane.content.center_caret();
         }
     }
 

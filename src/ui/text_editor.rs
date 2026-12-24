@@ -16,6 +16,8 @@
 //!   shown selected (upstream reports only the points clicked and dragged to).
 //! - The wheel and touchpad go to `TextEditor::on_scroll` as they are, and `Content::scroll_by`
 //!   scrolls by pixels, sideways too (upstream scrolls whole lines, and never sideways).
+//! - Home, Ctrl+Home and the like bring the caret back into view also when it is already there,
+//!   and `Content::center_caret` puts a caret that went out of view mid-view.
 //! - Paint: `TextEditor::paint` draws runs under the glyphs: find matches, and in review mode the
 //!   text suggested edits take out and put in.
 //! - Line numbers: with `TextEditor::line_numbers` on, each line's number is drawn in the left
@@ -403,6 +405,10 @@ where
     // or Shift+arrow grows it. iced's `cursor()` reports such a selection as only the points
     // clicked and dragged to, so `Content::cursor` widens it to what is shown selected.
     whole: Option<Whole>,
+    // ours: a key moved the caret to where it already was, so the next layout brings it into view.
+    reveal: bool,
+    // ours: the next layout puts the caret mid-view if it is out of view.
+    center: bool,
 }
 
 /// ours: the unit a double click (words) or a triple click (lines) selects in.
@@ -460,6 +466,8 @@ where
             past_end: 0.0,
             changed_from: Some(0),
             whole: None,
+            reveal: false,
+            center: false,
         }))
     }
 }
@@ -617,9 +625,11 @@ where
             Action::Drag(_) | Action::Select(_) => internal.whole,
             _ => None,
         };
+        let motion = matches!(action, Action::Move(_) | Action::Select(_));
         internal.editor.perform(action);
         internal.whole = whole.filter(|_| internal.editor.cursor().selection.is_some());
         let caret = internal.editor.cursor().position;
+        internal.reveal |= motion && caret == before.position;
         if edit {
             let anchor = before.selection.unwrap_or(before.position);
             let first = before.position.line.min(anchor.line).min(caret.line);
@@ -641,6 +651,12 @@ where
             scroll.horizontal = (scroll.horizontal + by.x).clamp(0.0, furthest);
         }
         internal.editor.set_scroll(scroll);
+    }
+
+    /// Puts the caret's row in the middle of the view at the next layout, unless it is in view
+    /// already: for a jump, so there is text to read on both sides of where it lands.
+    pub fn center_caret(&mut self) {
+        self.0.get_mut().center = true;
     }
 
     /// The line (paragraph) at the top of the view.
@@ -1088,6 +1104,10 @@ where
             );
         };
         let caret_was_in_view = caret_in_view(&internal.editor);
+        // ours: a jump (`center`) or a key pressed with the caret already where it goes
+        // (`reveal`) brings the caret into view too.
+        let center = std::mem::take(&mut internal.center);
+        let reveal = std::mem::take(&mut internal.reveal) || center;
         lay_out(&mut internal.editor, internal.past_end);
         // ours: the room past the end of the text closes by as much as the text now runs on
         // below the view (lines added above the end, the caret gone up the text, a smaller
@@ -1100,15 +1120,34 @@ where
             }
         }
         let past_end = internal.past_end;
-        if caret_was_in_view && !caret_in_view(&internal.editor) {
+        if (caret_was_in_view || reveal) && !caret_in_view(&internal.editor) {
             let caret = internal.editor.cursor().position;
-            for position in [Position { line: 0, column: 0 }, caret] {
+            let away = Position {
+                column: caret.column + 1,
+                ..caret
+            };
+            for position in [away, caret] {
                 internal.editor.move_to(Cursor {
                     position,
                     selection: None,
                 });
             }
             lay_out(&mut internal.editor, past_end);
+        }
+
+        if center && !caret_was_in_view {
+            let buffer = internal.editor.buffer();
+            let caret = internal.editor.cursor().position;
+            let row = buffer
+                .layout_runs()
+                .find(|row| caret_x(row, caret).is_some());
+            if let (Some(row), Some(height)) = (row, buffer.size().1) {
+                let rows = (row.line_top - height / 2.0) / row.line_height;
+                let mut scroll = buffer.scroll();
+                scroll.vertical += rows.round() * row.line_height;
+                internal.editor.set_scroll(scroll);
+                lay_out(&mut internal.editor, past_end);
+            }
         }
 
         // ours: a saved top line is restored once the text has a layout. Scrolling far up
