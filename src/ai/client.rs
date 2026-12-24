@@ -550,7 +550,8 @@ impl Decoder {
     fn responses_event(&mut self, name: &str, json: &Value) -> Vec<StreamEvent> {
         let kind = json["type"].as_str().unwrap_or(name);
         match kind {
-            "response.output_text.delta" => text_event(&json["delta"]),
+            // A model that declines says why in its own events, shown like any reply.
+            "response.output_text.delta" | "response.refusal.delta" => text_event(&json["delta"]),
             // The request stores nothing on the server, so the reasoning comes encrypted, to be
             // sent back; without that it is no use to the server.
             "response.output_item.done"
@@ -1018,6 +1019,14 @@ data: [DONE]\n\n";
         let message = &chat_body("u", "m", "", &[], &items)["messages"][1];
         assert_eq!(message["reasoning_details"], json!([detail]));
         assert_eq!(message.get("reasoning_content"), None);
+    }
+
+    #[test]
+    fn a_refusal_is_shown_as_the_reply() {
+        let stream = "data: {\"type\":\"response.refusal.delta\",\"delta\":\"I can't help with that.\"}\n\n\
+data: {\"type\":\"response.completed\",\"response\":{}}\n\n";
+        let events = decoded(RequestFormat::Responses, &[stream.as_bytes()]);
+        assert_eq!(events, [text("I can't help with that."), StreamEvent::Done]);
     }
 
     #[test]
